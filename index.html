@@ -421,7 +421,7 @@ function model(t, col) { const g = new THREE.Group(); BUILD[t](g, col || T[t].co
 
 /* ================= Szene ================= */
 const cv = document.getElementById('cv');
-let renderer, scene, cam, controls, roomG, itemsG, sun, ground;
+let renderer, scene, cam, controls, roomG, itemsG, sun, ground, hemi, fillL, seatG, dayT = 14, tour = null;
 let wallInfo = [], itemMeshes = {}, ringMesh = null, opInfo = {}, opHL = null, measG, ghostG, tightG;
 let walk = null, hideOwn = false, showBefore = false, selOp = null;
 function initGL() {
@@ -433,13 +433,13 @@ function initGL() {
   cam = new THREE.PerspectiveCamera(50, 1, .05, 200);
   controls = new THREE.OrbitControls(cam, cv);
   controls.enableDamping = true; controls.dampingFactor = .09; controls.maxPolarAngle = 1.5; controls.minDistance = 1.5; controls.maxDistance = 30;
-  scene.add(new THREE.HemisphereLight(0xdfe6ff, 0x3a2e24, .75));
+  hemi = new THREE.HemisphereLight(0xdfe6ff, 0x3a2e24, .75); scene.add(hemi);
   sun = new THREE.DirectionalLight(0xfff1e0, 1.5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -.0005; sun.shadow.radius = 4; scene.add(sun); scene.add(sun.target);
-  const fill = new THREE.PointLight(0xffe2c4, .45, 12); fill.position.set(0, 2.3, 0); scene.add(fill);
+  fillL = new THREE.PointLight(0xffe2c4, .45, 14); fillL.position.set(0, 2.3, 0); scene.add(fillL);
   ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({color:'#14181e', roughness:1}));
   ground.rotation.x = -Math.PI/2; ground.position.y = -.04; ground.receiveShadow = true; scene.add(ground);
-  roomG = new THREE.Group(); itemsG = new THREE.Group(); measG = new THREE.Group(); ghostG = new THREE.Group(); tightG = new THREE.Group(); scene.add(roomG, itemsG, measG, ghostG, tightG);
+  roomG = new THREE.Group(); itemsG = new THREE.Group(); seatG = new THREE.Group(); scene.add(seatG); measG = new THREE.Group(); ghostG = new THREE.Group(); tightG = new THREE.Group(); scene.add(roomG, itemsG, measG, ghostG, tightG);
   const ro = new ResizeObserver(resize); ro.observe(cv);
   renderer.setAnimationLoop(tick);
 }
@@ -514,6 +514,7 @@ function buildRoom(r) {
   const b = bb(r), m = Math.max(b.x1-b.x0, b.z1-b.z0, 2);
   sun.position.set(cx + m*.6, m*1.6 + 3, cz + m*.9); sun.target.position.set(cx, 0, cz);
   const sc = sun.shadow.camera; sc.left = sc.bottom = -m; sc.right = sc.top = m; sc.near = .5; sc.far = m*6 + 10; sc.updateProjectionMatrix();
+  fillL.position.set(cx, r.h - .2, cz); applyDaylight();
 }
 
 let curSig = '';
@@ -540,7 +541,7 @@ function syncScene() {
     e.g.visible = !(hideOwn && it.own) && !(showBefore && !it.own);
     e.conf = !showBefore && conf.has(it.id);
   });
-  updateRing(); drawGhosts(); drawMeasure(); drawTight(); drawOpHL();
+  updateRing(); drawGhosts(); drawMeasure(); drawTight(); drawOpHL(); drawSeats();
 }
 function updateRing() {
   if (ringMesh) { ringMesh.parent && ringMesh.parent.remove(ringMesh); ringMesh = null; }
@@ -558,7 +559,7 @@ function updateRing() {
 let topView = false, lastFrame = 0;
 function tick(t) {
   const dt = Math.min(.05, (t - lastFrame) / 1000 || .016); lastFrame = t;
-  if (walk) updateWalk(dt); else controls.update();
+  if (walk) updateWalk(dt); else if (tour) updateTour(t); else controls.update();
   const p = cam.position;
   for (const w of wallInfo) {
     const outside = (p.x - w.mid[0])*w.out[0] + (p.z - w.mid[1])*w.out[1] > 0;
@@ -686,7 +687,7 @@ function renderUI() {
   if (selOp !== null && r.ops[selOp]) { renderOpPanel(r); return; }
   if (!it) {
     const pills = `<div class="pills2"><button class="glass" data-v="walk"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Rundgang</button>` +
-      (owns.length ? `<button class="glass ${hideOwn ? 'on' : ''}" data-v="empty">Ausräumen</button><button class="glass ${showBefore ? 'on' : ''}" data-v="before">Vorher</button><button class="glass" data-v="inv">Inventar · ${owns.length}</button>` : '') + `</div>`;
+      `<button class="glass" data-v="ar">AR-Vorschau</button>` + (owns.length ? `<button class="glass ${hideOwn ? 'on' : ''}" data-v="empty">Ausräumen</button><button class="glass ${showBefore ? 'on' : ''}" data-v="before">Vorher</button><button class="glass" data-v="inv">Inventar · ${owns.length}</button>` : '') + `</div>`;
     $('bottom').innerHTML = pills + (r.items.length ? '' : '<div class="hint glass">Tippe auf „Möbel“ und stell dein erstes Teil rein. Ziehen = verschieben, Finger auf leerer Fläche = Ansicht drehen. Tür oder Fenster antippen zum Bearbeiten.</div>') +
       `<div class="row"><button class="btn a" id="bAdd">${ICON.plus} Möbel</button><button class="btn p" id="bParty">${ICON.party} Party</button></div>`;
     $('bAdd').onclick = openCatalog; $('bParty').onclick = openParty;
@@ -764,6 +765,8 @@ function openStyle() {
     <div class="field"><label>Wandfarbe</label><div class="sw">${WALLS.map(c => `<button class="dot ${r.wall === c ? 'on' : ''}" style="background:${c}" data-w="${c}" aria-label="Wandfarbe"></button>`).join('')}</div></div>
     <div class="field"><label>Boden</label><div class="floors">${Object.keys(FLOORS).map(f => `<button class="${r.floor === f ? 'on' : ''}" data-f="${f}"><canvas width="108" height="108" data-p="${f}"></canvas>${FLOORS[f][0]}</button>`).join('')}</div></div>
     <div class="field"><label>Deckenhöhe <span><em id="stH">${mtr(r.h)}</em></span></label><input type="range" id="stHr" min="2.1" max="4" step=".05" value="${r.h}"></div>
+ <div class="field"><label>Tageszeit <span><em id="stT">${String(Math.floor(dayT)).padStart(2,'0')}:00</em></span></label><input type="range" id="stTr" min="6" max="23" step="1" value="${dayT}"></div>
+    <div class="field"><label>Teilen &amp; Export</label><div class="row" style="flex-wrap:wrap"><button class="btn g" id="stPng" style="height:46px;flex:1 1 45%">Grundriss als Bild</button><button class="btn g" id="stVid" style="height:46px;flex:1 1 45%">Video aufnehmen</button><button class="btn g" id="stAR" style="height:46px;flex:1 1 100%">In echt ansehen (AR)</button></div></div>
  <div class="field"><label>Türen &amp; Fenster</label><div class="row"><button class="btn g" id="stDoor" style="height:46px">+ Tür</button><button class="btn g" id="stWin" style="height:46px">+ Fenster</button></div><p class="small">Antippen im 3D-Raum zum Verschieben oder Löschen.</p></div>
     <button class="btn g" id="stDel" style="color:var(--warn);margin-top:6px">Raum löschen</button>`, body => {
     body.querySelectorAll('canvas[data-p]').forEach(c => c.getContext('2d').drawImage(floorTex(c.dataset.p), 0, 0, 108, 108));
@@ -771,6 +774,8 @@ function openStyle() {
     body.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { mutate(r => r.wall = b.dataset.w); body.querySelectorAll('[data-w]').forEach(x => x.classList.toggle('on', x === b)); });
     body.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { mutate(r => r.floor = b.dataset.f); body.querySelectorAll('[data-f]').forEach(x => x.classList.toggle('on', x === b)); });
     $('stHr').onchange = e => mutate(r => r.h = +e.target.value); $('stHr').oninput = e => $('stH').textContent = mtr(+e.target.value);
+    $('stTr').oninput = e => { dayT = +e.target.value; $('stT').textContent = String(dayT).padStart(2, '0') + ':00'; applyDaylight(); };
+    $('stPng').onclick = () => { closeSheet(); exportPlan(); }; $('stVid').onclick = () => { closeSheet(); recordTour(); }; $('stAR').onclick = () => { closeSheet(); startARView(); };
     $('stDoor').onclick = () => { addOpening('door'); closeSheet(); }; $('stWin').onclick = () => { addOpening('window'); closeSheet(); };
     let armed = false; $('stDel').onclick = e => { if (!armed) { armed = true; e.target.textContent = 'Wirklich löschen? Nochmal tippen'; return; }
       rooms = rooms.filter(x => x.id !== curId); save(); closeSheet(); goHome(); };
@@ -821,6 +826,10 @@ function partyLayout(r0) {
   const r = JSON.parse(JSON.stringify(r0)); r.items = r.items.filter(i => !i.pg);
   const b = bb(r), [cx, cz] = center(r), W = b.x1-b.x0, D = b.z1-b.z0;
   const place = (t, x, z, rot = 0, force) => { const it = {id:uid(), t, x, z, r:rot, pg:1}; if (!force && !fits(r, it)) return false; r.items.push(it); return true; };
+  const doorBlocks = (r.ops || []).filter(o => o.k === 'door' && r.walls[o.w]).map(o => { const w = r.walls[o.w], L = Math.hypot(w[2]-w[0], w[3]-w[1]), ux = (w[2]-w[0])/L, uz = (w[3]-w[1])/L;
+    let nx = -uz, nz = ux; const px = w[0] + ux*o.o, pz = w[1] + uz*o.o; if (nx*(cx-px) + nz*(cz-pz) < 0) { nx = -nx; nz = -nz; }
+    return {id:'door-' + uid(), t:'box', x:px + nx*.55, z:pz + nz*.55, r:Math.atan2(-uz, ux), cs:[o.wd + .3, 1, 1.1]}; });
+  r.items.push(...doorBlocks);
   const bs = T.buffet.s, spots = [[cx, b.z0+bs[2]/2+.08, 0], [cx, b.z1-bs[2]/2-.08, Math.PI], [b.x0+bs[2]/2+.08, cz, Math.PI/2], [b.x1-bs[2]/2-.08, cz, -Math.PI/2]];
   let buf = null;
   outer: for (const s of spots) for (let sh = 0; sh <= Math.max(W, D)/2; sh += .25) for (const sg of [1, -1]) {
@@ -831,7 +840,7 @@ function partyLayout(r0) {
     if (['birthday','kids','baby'].includes(party.theme)) {
       for (const sd of [1, -1]) if (place('cake', buf[0]+dir[0]*sd*1.45, buf[1]+dir[1]*sd*1.45, buf[2])) break;
       for (const sd of [-1, 1]) if (place('giftTable', buf[0]+dir[0]*sd*1.65, buf[1]+dir[1]*sd*1.65, buf[2])) break; } }
-  const seated = party.style === 'seated', per = seated ? 6 : 5, need = Math.ceil(party.guests/per), cl = seated ? 2.4 : 1.35;
+  const seated = party.style === 'seated', per = seated ? 6 : 5, need = Math.ceil(party.guests/per), cl = seated ? 2.55 : 1.35;
   let cand = []; for (let x = b.x0+cl/2; x <= b.x1-cl/2 + 1e-6; x += .1) for (let z = b.z0+cl/2; z <= b.z1-cl/2 + 1e-6; z += .1) cand.push([x, z]);
   // dicht packen: von der Seite gegenüber dem Buffet aus zeilenweise auffüllen
   const fx = buf ? buf[0] : cx, fz = buf ? buf[1] : b.z0;
@@ -849,6 +858,7 @@ function partyLayout(r0) {
   corners.forEach((p, i) => { if (i === 1 && party.theme !== 'dinner' && place('speaker', p[0], p[1], -Math.PI/4)) return; place('balloons', p[0], p[1]); });
   if (party.theme === 'kids') { const [x, z] = freeSpot(r, 'playTent'); place('playTent', x, z); }
   if (party.theme === 'dinner' || party.theme === 'newyear') for (const p of corners) if (place('plant', p[0], p[1])) break;
+  r.items = r.items.filter(i => !String(i.id).startsWith('door-'));
   return {room:r, seats, tables, missing:Math.max(0, party.guests - seats)};
 }
 function shopping(g, th, tables) {
@@ -884,7 +894,11 @@ function drawParty(body) {
       <div class="small">Freie Fläche ${m2(usable(r))} · ${party.style === 'seated' ? '1,6' : '0,85'} m² pro Gast</div></div>
     <button class="btn p" id="pGo" style="margin-bottom:14px">✨ Party automatisch aufbauen</button>
     ${res ? `<div class="box res"><b style="color:var(--ok)">Aufgebaut!</b><div>${res.tables} Tische · ${res.seats} Plätze</div>${res.missing ? `<div class="small" style="color:var(--warn)">Für ${res.missing} Gäste war kein Platz mehr. Tipp: Möbel rausräumen oder „Stehen“ wählen.</div>` : ''}<button class="btn g" id="pSee" style="margin-top:10px;height:44px">Im 3D-Raum ansehen</button></div>` : ''}
-    <h2 style="margin-top:8px">Einkaufsliste</h2>
+    <h2 style="margin-top:8px">Sitzplan</h2>
+    <div class="box"><textarea id="pNames" rows="5" placeholder="Gästenamen, einer pro Zeile" style="width:100%;font:inherit;font-size:16px;color:inherit;background:transparent;border:0;outline:none;resize:vertical">${esc((r.guests || []).join('\n'))}</textarea>
+      <div class="row" style="margin-top:8px"><button class="btn g" id="pSeat" style="height:44px">Plätze verteilen</button><button class="btn g" id="pShuf" style="height:44px">Mischen</button></div>
+      <p class="small">Namen erscheinen im 3D-Raum über den Stühlen. Erst „Party automatisch aufbauen“, dann verteilen.</p></div>
+    <h2>Einkaufsliste</h2>
     <div class="box" style="padding:4px 14px">${list.map(([n, a]) => `<button class="shop ${party.checked.has(n) ? 'done' : ''}" data-n="${esc(n)}"><span class="ck">${party.checked.has(n) ? '✓' : ''}</span><span>${esc(n)}</span><em>${a}</em></button>`).join('')}</div>
     <button class="btn g" id="pCopy" style="height:46px">Liste kopieren</button>
     <h2>Zeitplan</h2>
@@ -896,6 +910,10 @@ function drawParty(body) {
   $('pGo').onclick = () => { const res = partyLayout(cur()); party.result = res; sel = null; mutate(r => { r.items = res.room.items; }); buzz([20, 40, 20]);
     toast(res.missing ? `⚠ ${res.missing} Gäste ohne Platz` : `🎉 ${res.seats} Plätze aufgebaut`); drawParty(body); };
   if ($('pSee')) $('pSee').onclick = closeSheet;
+  const names = () => $('pNames').value.split('\n').map(x => x.trim()).filter(Boolean);
+  $('pSeat').onclick = () => { const n = names(); mutate(r => { r.guests = n; }); const seats = cur().items.filter(i => i.pg && i.t === 'chair').length;
+    toast(seats ? `${Math.min(n.length, seats)} von ${n.length} Gästen platziert` : 'Erst die Party aufbauen'); };
+  $('pShuf').onclick = () => { const n = names(); for (let i = n.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [n[i], n[j]] = [n[j], n[i]]; } $('pNames').value = n.join('\n'); mutate(r => { r.guests = n; }); toast('Neu gemischt'); };
   $('pCopy').onclick = async () => { const s = `${THEMES[party.theme][1]} ${THEMES[party.theme][0]} – ${party.guests} Gäste\n\n` + list.map(([n, a]) => `• ${n}: ${a}`).join('\n') + '\n\nGeplant mit Raumwerk';
     try { await navigator.clipboard.writeText(s); toast('Liste kopiert'); } catch (e) { toast('Kopieren nicht erlaubt'); } };
 }
@@ -909,6 +927,7 @@ function viewAction(v) {
   if (v === 'empty') { hideOwn = !hideOwn; showBefore = false; sel = null; toast(hideOwn ? 'Eigene Möbel ausgeblendet' : 'Eigene Möbel wieder da'); }
   if (v === 'before') { showBefore = !showBefore; hideOwn = false; sel = null; toast(showBefore ? 'So sah der Raum vorher aus' : 'Neue Planung'); }
   if (v === 'inv') return openInventory();
+  if (v === 'ar') return startARView();
   syncScene(); renderUI();
 }
 function openInventory() {
@@ -1090,6 +1109,140 @@ $('wGyro').onclick = async () => {
   gyro = {a0:null}; addEventListener('deviceorientation', onOrient); $('wGyro').style.color = 'var(--acc2)'; toast('Handy drehen = umschauen');
 };
 $('wExit').onclick = exitWalk;
+
+
+/* ================= Phase 4: Tageszeit-Licht ================= */
+function applyDaylight() {
+  const r = cur(); if (!sun || !r) return; const [cx, cz] = center(r), b = bb(r), m = Math.max(b.x1-b.x0, b.z1-b.z0, 2);
+  const k = Math.min(1, Math.max(0, (dayT - 6) / 15)), el = Math.sin(Math.PI * k), night = dayT >= 21 || dayT < 7, az = Math.PI * (1 - k);
+  sun.position.set(cx + Math.cos(az) * m * 2, Math.max(.4, el) * m * 1.8 + 1.5, cz - Math.sin(az) * m * .8 + m * .6); sun.target.position.set(cx, 0, cz);
+  sun.intensity = night ? .04 : .35 + 1.25 * el;
+  sun.color.setRGB(1, .72 + .26 * el, .5 + .45 * el);
+  hemi.intensity = night ? .14 : .28 + .5 * el;
+  fillL.intensity = night ? 1.1 : (dayT >= 18 ? .7 : .45); fillL.color.set(night ? '#ffc98a' : '#ffe2c4');
+  const bg = new THREE.Color(night ? '#06080c' : '#0f1216'); scene.background = bg; scene.fog.color = bg;
+}
+
+/* ================= Phase 4: AR-Vorschau (neue Möbel im echten Raum) ================= */
+async function startARView() {
+  if (!(await arSupported())) { toast(window.self !== window.top ? 'AR geht nur auf sdbyjason.github.io/raumwerk' : 'AR braucht Chrome auf Android'); return; }
+  const r = cur(), ov = $('scan');
+  const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%';
+  const rr = new THREE.WebGLRenderer({canvas:c, antialias:true, alpha:true}); rr.setPixelRatio(devicePixelRatio); rr.setSize(innerWidth, innerHeight); rr.xr.enabled = true;
+  rr.outputEncoding = THREE.sRGBEncoding;
+  const sc = new THREE.Scene(), cm = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, .01, 50);
+  sc.add(new THREE.HemisphereLight(0xffffff, 0x777766, 1.1)); const dl = new THREE.DirectionalLight(0xffffff, .9); dl.position.set(1, 3, 2); sc.add(dl);
+  const ret = new THREE.Mesh(new THREE.RingGeometry(.07, .095, 40).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({color:'#2ec4b6'}));
+  ret.matrixAutoUpdate = false; ret.visible = false; sc.add(ret);
+  const plan = new THREE.Group(); plan.visible = false; sc.add(plan);
+  const outline = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(r.poly.map(p => new THREE.Vector3(p[0], .005, p[1]))), new THREE.LineBasicMaterial({color:'#2ec4b6'})); plan.add(outline);
+  const itemsAR = new THREE.Group(); plan.add(itemsAR);
+  let onlyNew = r.items.some(i => i.own);
+  const fill = () => { itemsAR.clear(); r.items.forEach(it => { if (onlyNew && it.own) return; const g = model(it.t, it.col);
+    if (it.cs) { const d = T[it.t].s; g.scale.set(it.cs[0]/d[0], it.cs[1]/d[1], it.cs[2]/d[2]); } const w = new THREE.Group(); w.add(g); w.position.set(it.x, 0, it.z); w.rotation.y = it.r || 0; itemsAR.add(w); }); };
+  fill();
+  let session;
+  try { session = await navigator.xr.requestSession('immersive-ar', {requiredFeatures:['hit-test'], optionalFeatures:['dom-overlay'], domOverlay:{root:ov}}); } catch (e) { toast('AR konnte nicht gestartet werden'); return; }
+  ov.classList.add('on'); document.body.appendChild(c);
+  rr.xr.setReferenceSpaceType('local'); await rr.xr.setSession(session);
+  const hts = await session.requestHitTestSource({space:await session.requestReferenceSpace('viewer')});
+  const hit = new THREE.Vector3(), taps = [];
+  const L = (a, b) => Math.hypot(b[0]-a[0], b[1]-a[1]), p0 = r.poly[0], p1 = r.poly[1];
+  const ui = () => {
+    $('scP').disabled = taps.length >= 2 || !ret.visible; $('scD').disabled = false; $('scD').textContent = 'Fertig'; $('scU').disabled = !taps.length;
+    $('scH').textContent = onlyNew ? 'Neu' : 'Alle';
+    if (taps.length < 2) { $('scT').textContent = taps.length ? 'Ecke 2 antippen' : 'Ecke 1 antippen';
+      $('scS').textContent = `Wand 1 (${mtr(L(p0, p1))}): erst die Ecke, wo sie beginnt, dann die, wo sie endet – im Uhrzeigersinn wie beim Anlegen. Danach stehen die Möbel genau an ihrer Stelle.`; }
+    else { const real = Math.hypot(taps[1].x - taps[0].x, taps[1].z - taps[0].z);
+      $('scT').textContent = onlyNew ? 'Neue Möbel in deinem Raum' : 'Alle geplanten Möbel';
+      $('scS').textContent = `Wand gemessen ${mtr(real)} · im Plan ${mtr(L(p0, p1))}. Herumgehen zum Ansehen. „Zurück“ = neu ausrichten.`; }
+  };
+  const align = () => {
+    const ar = Math.atan2(taps[1].z - taps[0].z, taps[1].x - taps[0].x), ap = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]), th = ap - ar;
+    plan.rotation.y = th; const c2 = Math.cos(th), s2 = Math.sin(th);
+    plan.position.set(taps[0].x - (p0[0]*c2 + p0[1]*s2), taps[0].y, taps[0].z - (-p0[0]*s2 + p0[1]*c2)); plan.visible = true; buzz([20, 40, 20]);
+  };
+  const marks = [];
+  $('scP').onclick = () => { if (!ret.visible || taps.length >= 2) return; const p = hit.clone(); taps.push(p);
+    const mk = new THREE.Mesh(new THREE.SphereGeometry(.03, 16, 12), new THREE.MeshBasicMaterial({color:'#ff6b4a'})); mk.position.copy(p); sc.add(mk); marks.push(mk);
+    if (taps.length === 2) align(); buzz(15); ui(); };
+  $('scU').onclick = () => { taps.length = 0; marks.forEach(m => sc.remove(m)); marks.length = 0; plan.visible = false; ui(); };
+  $('scH').onclick = () => { onlyNew = !onlyNew; fill(); ui(); };
+  $('scX').onclick = $('scD').onclick = () => { try { hts.cancel(); } catch (e) {} session.end().catch(() => {}); };
+  session.addEventListener('end', () => { rr.setAnimationLoop(null); rr.dispose(); c.remove(); ov.classList.remove('on'); $('scH').textContent = 'Höhe'; $('scM').style.display = 'none'; });
+  rr.setAnimationLoop((t, frame) => {
+    if (frame) { const res = frame.getHitTestResults(hts);
+      if (res.length && taps.length < 2) { const pose = res[0].getPose(rr.xr.getReferenceSpace()); ret.visible = true; ret.matrix.fromArray(pose.transform.matrix); hit.setFromMatrixPosition(ret.matrix); }
+      else ret.visible = false;
+      if ((t|0) % 10 === 0) ui(); }
+    rr.render(sc, cm);
+  });
+  ui();
+}
+
+/* ================= Phase 5: Sitzplan ================= */
+function drawSeats() {
+  if (!seatG) return; seatG.clear(); const r = cur(); if (!r || !r.guests || !r.guests.length || showBefore) return;
+  r.items.filter(i => i.pg && i.t === 'chair').forEach((ch, i) => { const n = r.guests[i]; if (!n) return;
+    const lb = label(n.length > 12 ? n.slice(0, 11) + '…' : n, '#ffffff', 'rgba(255,79,139,.92)'); lb.position.set(ch.x, 1.15, ch.z); seatG.add(lb); });
+}
+
+/* ================= Phase 5: Grundriss exportieren ================= */
+function exportPlan() {
+  const r = cur(), b = bb(r), W = 1600, H = 1200, pad = 150, s = Math.min((W - pad*2) / (b.x1-b.x0), (H - pad*2 - 80) / (b.z1-b.z0)), [cx, cz] = center(r);
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  const P = p => [W/2 + (p[0]-cx)*s, H/2 + 40 + (p[1]-cz)*s];
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H);
+  x.fillStyle = '#0f1216'; x.font = '800 44px Manrope, system-ui, sans-serif'; x.fillText(r.name, 60, 80);
+  x.fillStyle = '#6b7280'; x.font = '500 26px Manrope, system-ui, sans-serif'; x.fillText(`${m2(area(r))} · ${mtr(b.x1-b.x0)} × ${mtr(b.z1-b.z0)} · Deckenhöhe ${mtr(r.h)}`, 60, 122);
+  x.beginPath(); r.poly.forEach((p, i) => { const q = P(p); i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]); }); x.closePath();
+  x.fillStyle = '#f6f1ea'; x.fill(); x.lineWidth = 12; x.strokeStyle = '#2b2f35'; x.lineJoin = 'miter'; x.stroke();
+  (r.ops || []).forEach(o => { const w = r.walls[o.w]; if (!w) return; const L = Math.hypot(w[2]-w[0], w[3]-w[1]), ux = (w[2]-w[0])/L, uz = (w[3]-w[1])/L;
+    const a = P([w[0] + ux*(o.o - o.wd/2), w[1] + uz*(o.o - o.wd/2)]), e = P([w[0] + ux*(o.o + o.wd/2), w[1] + uz*(o.o + o.wd/2)]);
+    x.strokeStyle = '#ffffff'; x.lineWidth = 14; x.beginPath(); x.moveTo(a[0], a[1]); x.lineTo(e[0], e[1]); x.stroke();
+    x.strokeStyle = o.k === 'window' ? '#3b82f6' : '#ff6b4a'; x.lineWidth = 4; x.beginPath(); x.moveTo(a[0], a[1]); x.lineTo(e[0], e[1]); x.stroke(); });
+  const [ccx, ccz] = P([cx, cz]);
+  r.walls.forEach(w => { const a = P([w[0], w[1]]), e = P([w[2], w[3]]), L = Math.hypot(w[2]-w[0], w[3]-w[1]); if (L < .3) return;
+    const mx = (a[0]+e[0])/2, my = (a[1]+e[1])/2; let nx = -(e[1]-a[1]), ny = e[0]-a[0]; const nl = Math.hypot(nx, ny); nx /= nl; ny /= nl;
+    if (nx*(mx-ccx) + ny*(my-ccz) < 0) { nx = -nx; ny = -ny; }
+    x.fillStyle = '#0f1216'; x.font = '700 26px Manrope, system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(mtr(L), mx + nx*(Math.abs(nx) > .7 ? 78 : 42), my + ny*42); });
+  r.items.forEach(it => { if (T[it.t].flat && it.t !== 'rug') return; const sz = size(it); x.save(); const q = P([it.x, it.z]); x.translate(q[0], q[1]); x.rotate(-(it.r || 0));
+    x.fillStyle = it.t === 'rug' ? 'rgba(167,144,122,.25)' : (it.own ? 'rgba(46,196,182,.22)' : 'rgba(255,107,74,.2)'); x.strokeStyle = it.own ? '#1f9488' : '#e0552f'; x.lineWidth = 3;
+    if (['roundTable','highTable','cake','balloons','plant','lamp','speaker'].includes(it.t)) { x.beginPath(); x.ellipse(0, 0, sz[0]*s/2, sz[2]*s/2, 0, 0, Math.PI*2); x.fill(); x.stroke(); }
+    else { x.fillRect(-sz[0]*s/2, -sz[2]*s/2, sz[0]*s, sz[2]*s); if (it.t !== 'rug') x.strokeRect(-sz[0]*s/2, -sz[2]*s/2, sz[0]*s, sz[2]*s); }
+    if (sz[0]*s > 70) { let a = -(it.r || 0); a = ((a % (2*Math.PI)) + 3*Math.PI) % (2*Math.PI) - Math.PI; x.rotate(-(it.r || 0) * 0 + (Math.abs(a) > Math.PI/2 ? Math.PI : 0)); x.fillStyle = '#0f1216'; x.font = '600 20px Manrope, system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(T[it.t].n, 0, 0); }
+    x.restore(); });
+  x.textAlign = 'left'; x.font = '500 22px Manrope, system-ui, sans-serif'; x.fillStyle = '#1f9488'; x.fillText('■ eigene Möbel', 60, H - 50); x.fillStyle = '#e0552f'; x.fillText('■ neu geplant', 280, H - 50);
+  x.fillStyle = '#9ca3af'; x.fillText('Raumwerk', W - 170, H - 50);
+  c.toBlob(bl => shareFile(bl, `${r.name.replace(/[^\wäöüÄÖÜß-]+/g, '_')}_Grundriss.png`, 'Grundriss'), 'image/png');
+}
+async function shareFile(blob, name, what) {
+  const file = new File([blob], name, {type:blob.type});
+  try { if (navigator.canShare && navigator.canShare({files:[file]})) { await navigator.share({files:[file], title:name}); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(what + ' gespeichert'); }
+  catch (e) { toast('Speichern hier nicht erlaubt'); }
+}
+
+/* ================= Phase 5: Vorher/Nachher-Video ================= */
+function updateTour(t) {
+  const r = cur(), [cx, cz] = center(r), b = bb(r), m = Math.max(b.x1-b.x0, b.z1-b.z0, 2), k = (t - tour.t0) / tour.dur;
+  if (k >= 1) { tour.stop(); return; }
+  if (tour.split && !tour.flipped && k > .5) { tour.flipped = true; showBefore = false; syncScene(); }
+  const a = Math.PI * .25 + k * Math.PI * 2, rad = m * 1.35 + 1;
+  cam.position.set(cx + Math.sin(a) * rad, m * 1.05 + 1.6, cz + Math.cos(a) * rad); cam.lookAt(cx, .4, cz);
+}
+function recordTour() {
+  if (!cv.captureStream || !window.MediaRecorder) { toast('Video wird hier nicht unterstützt'); return; }
+  const r = cur(), split = r.items.some(i => i.own && (Math.hypot(i.x-i.ox, i.z-i.oz) > .04 || Math.abs((i.r||0)-(i.or||0)) > .01)) || r.items.some(i => !i.own) && r.items.some(i => i.own);
+  const types = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm'], mime = types.find(m => MediaRecorder.isTypeSupported(m)) || '';
+  const stream = cv.captureStream(30), rec = new MediaRecorder(stream, mime ? {mimeType:mime, videoBitsPerSecond:6e6} : undefined), chunks = [];
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = () => { const type = rec.mimeType || 'video/webm', bl = new Blob(chunks, {type}); shareFile(bl, `${r.name.replace(/[^\wäöüÄÖÜß-]+/g, '_')}_Rundflug.${type.includes('mp4') ? 'mp4' : 'webm'}`, 'Video'); };
+  sel = null; selOp = null; hideOwn = false; showBefore = split; controls.enabled = false; $('editor').classList.add('walking'); $('walkUI').style.visibility = 'hidden';
+  syncScene();
+  tour = {t0:performance.now(), dur:split ? 10000 : 8000, split, flipped:false, stop:() => { tour = null; rec.stop(); showBefore = false; controls.enabled = true; $('editor').classList.remove('walking'); $('walkUI').style.visibility = ''; setCamera(); syncScene(); renderUI(); }};
+  rec.start(); toast(split ? 'Aufnahme: erst vorher, dann nachher …' : 'Aufnahme läuft …');
+}
 
 /* ================= Startseite ================= */
 const TPL = [
@@ -1280,7 +1433,7 @@ $('bUndo').onclick = undo;
 $('bView').onclick = () => { topView = !topView; setCamera(); buzz(8); };
 $('bStyle').onclick = openStyle;
 renderHome();
-window.__rw = {roomFromScan:(a,b,c) => roomFromScan(a,b,c), rooms:() => rooms, openRoom, addItem, partyLayout, cur, select:id => select(id), selectOp:i => selectOp(i), enterWalk:t => enterWalk(t), viewAction:v => viewAction(v), mutate:f => mutate(f), walk:() => walk};
+window.__rw = {exportPlan:() => exportPlan(), setDay:h => { dayT = h; applyDaylight(); }, recordTour:() => recordTour(), roomFromScan:(a,b,c) => roomFromScan(a,b,c), rooms:() => rooms, openRoom, addItem, partyLayout, cur, select:id => select(id), selectOp:i => selectOp(i), enterWalk:t => enterWalk(t), viewAction:v => viewAction(v), mutate:f => mutate(f), walk:() => walk};
 }
 </script>
 </body>
