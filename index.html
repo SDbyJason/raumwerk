@@ -1149,9 +1149,12 @@ async function startARView() {
   fill();
   let session;
   session = await xrStart(ov, false); if (!session) return;
-  ov.classList.add('on'); document.body.appendChild(c);
-  rr.xr.setReferenceSpaceType('local'); await rr.xr.setSession(session);
-  let hts; try { hts = await session.requestHitTestSource({space:await session.requestReferenceSpace('viewer')}); } catch (e) { toast('Bodenerkennung fehlt in diesem Browser'); session.end().catch(() => {}); return; }
+  let hts;
+  try {
+    ov.classList.add('on'); document.body.appendChild(c);
+    rr.xr.setReferenceSpaceType('local'); await rr.xr.setSession(session);
+    hts = await session.requestHitTestSource({space:await session.requestReferenceSpace('viewer')});
+  } catch (e) { xrFail(session, c, ov, e); return; }
   const hit = new THREE.Vector3(), taps = [];
   const L = (a, b) => Math.hypot(b[0]-a[0], b[1]-a[1]), p0 = r.poly[0], p1 = r.poly[1];
   const ui = () => {
@@ -1293,12 +1296,20 @@ async function xrStart(ov, cam) {
   tries.push({requiredFeatures:['hit-test']});
   tries.push({});
   let last;
-  for (const o of tries) { try { return await navigator.xr.requestSession('immersive-ar', o); } catch (e) { last = e; } }
+  for (const o of tries) { try { const ss = await navigator.xr.requestSession('immersive-ar', o); liveXR = ss; ss.addEventListener('end', () => { if (liveXR === ss) liveXR = null; }); return ss; } catch (e) { last = e; if (/already an active/i.test(String(e && e.message))) break; } }
   openSheet('AR konnte nicht starten', `<p>Der Browser hat AR abgelehnt${last && last.message ? ': <span class="small">' + esc(last.message) + '</span>' : '.'}</p>
     <p class="small">${matchMedia('(display-mode: standalone)').matches ? '<b>Du nutzt die installierte App.</b> Manche Browser erlauben AR nur im normalen Browser-Tab – öffne sdbyjason.github.io/raumwerk direkt im Browser und scanne dort.' : ''}</p>
+    ${/already an active/i.test(String(last && last.message)) ? '<p><b>Eine alte AR-Sitzung hängt noch.</b> Schließe Raumwerk komplett (App und alle Browser-Tabs, aus der Übersicht wischen) und öffne es neu.</p>' : ''}
     <p>So klappt es meistens:</p><ul><li>„Google Play-Dienste für AR“ im Play Store installieren bzw. aktualisieren</li><li>Kamera-Zugriff für die Seite erlauben</li><li>In <b>Google Chrome</b> öffnen – dort läuft AR am zuverlässigsten</li></ul>`);
   return null;
 }
+function xrFail(session, c, ov, e) {
+  try { session.end(); } catch (x) {} c.remove(); ov.classList.remove('on');
+  openSheet('AR-Fehler nach dem Start', `<p>AR ist gestartet, dann ging etwas schief. Die Sitzung wurde sauber beendet.</p><p class="small">Fehler: ${esc((e && (e.name + ': ' + e.message)) || e)}</p><p>Bitte schick mir diesen Text als Screenshot.</p>`);
+}
+// hängende AR-Sitzung beenden, wenn die App in den Hintergrund geht
+let liveXR = null;
+document.addEventListener('visibilitychange', () => { if (document.hidden && liveXR) { try { liveXR.end(); } catch (e) {} } });
 const AI_MAP = {couch:'sofa', chair:'chair', bed:'bed', 'dining table':'diningTable', tv:'tvBoard', 'potted plant':'plant', refrigerator:'box', oven:'box', microwave:'box', toilet:'box', sink:'box', bench:'sofa'};
 const SCAN_TYPES = ['sofa','armchair','diningTable','coffeeTable','chair','bed','wardrobe','shelf','tvBoard','desk','nightstand','plant','crib','box'];
 async function startScan() {
@@ -1323,10 +1334,13 @@ async function startScan() {
   const fline = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color:'#ffb627'})); sc.add(fline);
   let session;
   session = await xrStart(ov, true); if (!session) return;
-  ov.classList.add('on'); document.body.appendChild(c);
-  rr.xr.setReferenceSpaceType('local'); await rr.xr.setSession(session);
-  const viewer = await session.requestReferenceSpace('viewer');
-  let hts; try { hts = await session.requestHitTestSource({space:viewer}); } catch (e) { toast('Bodenerkennung fehlt in diesem Browser'); session.end().catch(() => {}); return; }
+  let hts;
+  try {
+    ov.classList.add('on'); document.body.appendChild(c);
+    rr.xr.setReferenceSpaceType('local'); await rr.xr.setSession(session);
+    const viewer = await session.requestReferenceSpace('viewer');
+    hts = await session.requestHitTestSource({space:viewer});
+  } catch (e) { xrFail(session, c, ov, e); return; }
   const gl = rr.getContext(); let glb = null;
   try { if (window.XRWebGLBinding) glb = new XRWebGLBinding(session, gl); } catch (e) { glb = null; }
   const st = {mode:'room', h:2.5, type:null, ai:null, color:null, busy:false, lastGrab:0, done:null};
