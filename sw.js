@@ -1,5 +1,5 @@
 // Raumwerk Service Worker: App offline verfügbar, neue Versionen werden beim nächsten Start geladen
-const CACHE = 'raumwerk-v5';
+const CACHE = 'raumwerk-v6';
 const CORE = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png',
   'https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js',
   'https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js'];

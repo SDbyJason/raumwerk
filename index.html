@@ -1291,7 +1291,6 @@ function loadAI() {
 /* AR starten: erst mit allen Wünschen, dann Schritt für Schritt weniger (manche Browser lehnen unbekannte Funktionen ab) */
 async function xrStart(ov, cam) {
   const tries = [{requiredFeatures:['hit-test'], optionalFeatures:['dom-overlay', 'local-floor'], domOverlay:{root:ov}}];
-  if (cam) tries.unshift({requiredFeatures:['hit-test'], optionalFeatures:['dom-overlay', 'local-floor', 'camera-access'], domOverlay:{root:ov}});
   tries.push({optionalFeatures:['hit-test', 'dom-overlay', 'local-floor'], domOverlay:{root:ov}});
   tries.push({requiredFeatures:['hit-test']});
   tries.push({});
@@ -1319,7 +1318,6 @@ async function startScan() {
       <button class="btn a" id="goManual" style="width:100%">Stattdessen Maße eingeben</button>`, () => { $('goManual').onclick = () => { closeSheet(); setTimeout(openNewRoom, 350); }; });
     return;
   }
-  loadAI();
   const ov = $('scan');
   const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%';
   const rr = new THREE.WebGLRenderer({canvas:c, antialias:true, alpha:true}); rr.setPixelRatio(devicePixelRatio); rr.setSize(innerWidth, innerHeight); rr.xr.enabled = true;
