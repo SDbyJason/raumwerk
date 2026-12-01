@@ -188,6 +188,8 @@ select option{background:#171b21}
     <p class="sub">Leg deinen Raum an und plane Einrichtung &amp; Partys in 3D. Läuft auf jedem Handy.</p>
     <button class="big a" id="newRoom"><div class="ic"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M3 21h18M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/></svg></div><div><b>Raum anlegen</b><small>Maße eingeben – in 30 Sekunden fertig</small></div></button>
     <button class="big c" id="scanRoom"><div class="ic"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><circle cx="12" cy="12" r="3"/></svg></div><div><b>Raum scannen</b><small id="scanSub">Mit der Kamera die Ecken antippen (AR)</small></div></button>
+    <button class="big b" id="importScan"><div class="ic"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 22V12M3 7l9 5 9-5"/></svg></div><div><b>Fotorealistischen Scan laden</b><small>3D-Modell vom Mac (Object Capture) oder Polycam</small></div></button>
+    <input type="file" id="scanFile" multiple accept=".obj,.mtl,.png,.jpg,.jpeg,.glb,.gltf,.bin" style="display:none">
     <button class="big b" id="install" style="display:none"><div class="ic"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></div><div><b>Als App installieren</b><small>Raumwerk auf den Startbildschirm</small></div></button>
     <div id="roomsWrap"></div>
     <h2>Vorlagen</h2>
@@ -257,8 +259,10 @@ const T = {
   playTent:{n:'Spielzelt',c:'Kinder',s:[1.2,1.6,1.2],col:'#F2A7B5',z:1},
   toyBox:{n:'Spielzeugkiste',c:'Kinder',s:[.7,.6,.45]},
   crib:{n:'Babybett',c:'Kinder',s:[.7,.95,1.3],col:'#F4F1EA',z:1},
-  box:{n:'Sonstiges Möbel',c:'Deko',s:[.6,.8,.6],col:'#9AA3B5',z:1}
+  box:{n:'Sonstiges Möbel',c:'Deko',s:[.6,.8,.6],col:'#9AA3B5',z:1},
+  scan:{n:'Gescanntes Möbel',c:'Scan',s:[1,1,1],flat:0}
 };
+const nm = it => it.label || T[it.t].n;
 const CATS = ['Alle','Wohnen','Essen','Schlafen','Arbeiten','Deko','Party','Kinder'];
 const PALETTE = ['#5B6B7A','#2B2D33','#D9D3C7','#B5835A','#7C8F6A','#9C4F4F','#3E5C8A','#E3B448','#F2A7B5','#F4F1EA'];
 const WALLS = ['#E9E4DC','#F7F6F2','#D8DDE3','#C9D3C0','#E8D5C4','#B9C4D6','#3B3F46','#F2D7D9'];
@@ -422,6 +426,7 @@ const BUILD = {
       for (let i = 0; i < 12; i++) C(g, .008,.6, s*.34,.62,-.55+i*.1, w); B(g, .66,.65,.03, 0,.6,s*.63, w); }
     S(g, .07, .1,.48,-.35, M('#B5835A',1)); S(g, .05, .1,.6,-.35, M('#B5835A',1)); }
 };
+BUILD.scan = (g) => { const m = new THREE.MeshBasicMaterial({color:'#2ec4b6', transparent:true, opacity:.25, depthWrite:false}); const o = new THREE.Mesh(BG, m); o.position.y = .5; g.add(o); };
 BUILD.box = (g, c) => { B(g, .6,.8,.6, 0,.4,0, M(c,.6)); B(g, .56,.02,.01, 0,.55,.301, M(dark(c,.7))); };
 function model(t, col) { const g = new THREE.Group(); BUILD[t](g, col || T[t].col || '#8B6F52'); return g; }
 
@@ -429,7 +434,7 @@ function model(t, col) { const g = new THREE.Group(); BUILD[t](g, col || T[t].co
 const cv = document.getElementById('cv');
 let renderer, scene, cam, controls, roomG, itemsG, sun, ground, hemi, fillL, seatG, dayT = 14, tour = null;
 let wallInfo = [], itemMeshes = {}, ringMesh = null, opInfo = {}, opHL = null, measG, ghostG, tightG;
-let walk = null, hideOwn = false, showBefore = false, selOp = null;
+let walk = null, hideOwn = false, showBefore = false, selOp = null, scanG, wizG, scanWiz = null, cutMode = null;
 function initGL() {
   renderer = new THREE.WebGLRenderer({canvas:cv, antialias:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -445,7 +450,7 @@ function initGL() {
   fillL = new THREE.PointLight(0xffe2c4, .45, 14); fillL.position.set(0, 2.3, 0); scene.add(fillL);
   ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({color:'#14181e', roughness:1}));
   ground.rotation.x = -Math.PI/2; ground.position.y = -.04; ground.receiveShadow = true; scene.add(ground);
-  roomG = new THREE.Group(); itemsG = new THREE.Group(); seatG = new THREE.Group(); scene.add(seatG); measG = new THREE.Group(); ghostG = new THREE.Group(); tightG = new THREE.Group(); scene.add(roomG, itemsG, measG, ghostG, tightG);
+  roomG = new THREE.Group(); itemsG = new THREE.Group(); seatG = new THREE.Group(); scene.add(seatG); scanG = new THREE.Group(); scene.add(scanG); wizG = new THREE.Group(); scene.add(wizG); measG = new THREE.Group(); ghostG = new THREE.Group(); tightG = new THREE.Group(); scene.add(roomG, itemsG, measG, ghostG, tightG);
   const ro = new ResizeObserver(resize); ro.observe(cv);
   renderer.setAnimationLoop(tick);
 }
@@ -513,6 +518,7 @@ function buildRoom(r) {
       cur = b; });
     piece(cur, len, 0, h);
     g.traverse(o => { o.castShadow = false; });
+    if (r.scan && r.scan.ready && scanCache[r.id]) g.visible = false;
     roomG.add(g); wallInfo.push({g, mid, out});
   });
   const ceil = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({color:'#f2f0eb', roughness:.95, side:THREE.DoubleSide, emissive:'#d9d6cf', emissiveIntensity:.55}));
@@ -526,18 +532,19 @@ function buildRoom(r) {
 let curSig = '';
 function syncScene() {
   const r = cur(); if (!r) return;
-  const sig = JSON.stringify([r.poly, r.ops, r.h, r.wall, r.floor]);
+  const sig = JSON.stringify([r.poly, r.ops, r.h, r.wall, r.floor, r.scan || 0, !!scanCache[r.id]]);
   if (sig !== curSig) { curSig = sig; buildRoom(r); }
+  syncScanBackground(r);
   const ids = new Set(r.items.map(i => i.id));
   for (const id in itemMeshes) if (!ids.has(id)) { itemsG.remove(itemMeshes[id].g); delete itemMeshes[id]; }
   const conf = conflicts(hideOwn ? {...r, items:r.items.filter(i => !i.own)} : r);
   r.items.forEach(it => {
-    const s = it.t + (it.col || '') + JSON.stringify(it.cs || 0);
+    const s = it.t + (it.col || '') + JSON.stringify(it.cs || 0) + (it.t === 'scan' ? JSON.stringify([it.box, !!scanCache[r.id], (scanCache[r.id] || {}).splitKey]) : '');
     let e = itemMeshes[it.id];
     if (!e || e.s !== s) {
       if (e) itemsG.remove(e.g);
-      const g = new THREE.Group(), mdl = model(it.t, it.col); g.add(mdl);
-      if (it.cs) { const d = T[it.t].s; mdl.scale.set(it.cs[0]/d[0], it.cs[1]/d[1], it.cs[2]/d[2]); }
+      const g = new THREE.Group(), mdl = it.t === 'scan' && scanCache[r.id] ? scanPiece(r, it) : model(it.t, it.col); g.add(mdl);
+      if (it.cs && (it.t !== 'scan' || !scanCache[r.id])) { const d = T[it.t].s; mdl.scale.set(it.cs[0]/d[0], it.cs[1]/d[1], it.cs[2]/d[2]); }
       g.userData.id = it.id; g.position.set(it.x, 0, it.z); g.rotation.y = it.r || 0;
       const isNew = !e; e = itemMeshes[it.id] = {g, s, pop: isNew ? 0 : 1, tx:it.x, tz:it.z, tr:it.r || 0}; itemsG.add(g);
     }
@@ -606,7 +613,7 @@ cv.addEventListener('pointerdown', e => {
   if (walk) { walk.look = {id:e.pointerId, x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY}; cv.setPointerCapture(e.pointerId); return; }
   pointers.set(e.pointerId, e);
   if (pointers.size > 1) { if (drag) endDrag(true); down = null; return; }
-  down = {x:e.clientX, y:e.clientY, id:showBefore ? null : pickItem(e)};
+  down = {x:e.clientX, y:e.clientY, id:(showBefore || scanWiz || cutMode) ? null : pickItem(e)};
   if (down.id) { const f = floorAt(e), it = cur().items.find(i => i.id === down.id);
     if (f && it) { drag = {id:it.id, ox:it.x - f.x, oz:it.z - f.z, x:it.x, z:it.z, moved:false, bad:false}; controls.enabled = false; cv.setPointerCapture(e.pointerId); } }
 });
@@ -635,6 +642,7 @@ cv.addEventListener('pointerup', e => {
   pointers.delete(e.pointerId);
   const wasDrag = drag && drag.moved;
   if (drag) endDrag(false);
+  if (down && !wasDrag && Math.hypot(e.clientX-down.x, e.clientY-down.y) < 6 && (scanWiz || cutMode)) { const h = pickScan(e); if (h) scanTap(h.x, h.y, h.z); down = null; return; }
   if (down && !wasDrag && Math.hypot(e.clientX-down.x, e.clientY-down.y) < 6) {
     if (down.id) select(down.id); else { const op = showBefore ? null : pickOpening(e); if (op !== null) selectOp(op); else select(null); } }
   down = null;
@@ -662,9 +670,10 @@ function openRoom(id) {
   if (!renderer) initGL();
   for (const k in itemMeshes) itemsG.remove(itemMeshes[k].g); itemMeshes = {};
   resize(); syncScene(); setCamera(); renderUI();
+  const rr0 = cur(); if (rr0.scan && !scanCache[rr0.id]) ensureScan(rr0).then(ok => { if (ok && cur() && cur().id === rr0.id) { curSig = ''; for (const k in itemMeshes) itemsG.remove(itemMeshes[k].g); itemMeshes = {}; syncScene(); setCamera(); renderUI(); } });
   for (const k in itemMeshes) itemMeshes[k].pop = 1, itemMeshes[k].g.scale.setScalar(1);
 }
-function goHome() { if (walk) exitWalk(); curId = null; $('editor').classList.remove('on'); $('home').classList.add('on'); renderHome(); }
+function goHome() { if (walk) exitWalk(); scanWiz = null; cutMode = null; if (wizG) wizG.clear(); curId = null; $('editor').classList.remove('on'); $('home').classList.add('on'); renderHome(); }
 
 const ICON = {
   rl:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 4v6h6"/><path d="M4.5 15a8 8 0 102-8.5L4 10"/></svg>',
@@ -690,17 +699,19 @@ function renderUI() {
     (tight.length ? `<span class="chip glass warn">${tight.length} ${tight.length === 1 ? 'enger Durchgang' : 'enge Durchgänge'}</span>` : '') +
     (showBefore ? '<span class="chip glass info">Vorher-Ansicht</span>' : '') + (hideOwn ? '<span class="chip glass info">Ausgeräumt</span>' : '');
   const it = r.items.find(i => i.id === sel), owns = r.items.filter(i => i.own);
+  if (scanWiz) { renderScanWizard(r); return; }
+  if (cutMode) { renderCutPanel(r); return; }
   if (selOp !== null && r.ops[selOp]) { renderOpPanel(r); return; }
   if (!it) {
     const pills = `<div class="pills2"><button class="glass" data-v="walk"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Rundgang</button>` +
-      `<button class="glass" data-v="ar">AR-Vorschau</button>` + (owns.length ? `<button class="glass ${hideOwn ? 'on' : ''}" data-v="empty">Ausräumen</button><button class="glass ${showBefore ? 'on' : ''}" data-v="before">Vorher</button><button class="glass" data-v="inv">Inventar · ${owns.length}</button>` : '') + `</div>`;
+      (r.scan && r.scan.ready ? `<button class="glass" data-v="cut">Möbel herauslösen</button><button class="glass" data-v="scanfix">Scan ausrichten</button>` : '') + `<button class="glass" data-v="ar">AR-Vorschau</button>` + (owns.length ? `<button class="glass ${hideOwn ? 'on' : ''}" data-v="empty">Ausräumen</button><button class="glass ${showBefore ? 'on' : ''}" data-v="before">Vorher</button><button class="glass" data-v="inv">Inventar · ${owns.length}</button>` : '') + `</div>`;
     $('bottom').innerHTML = pills + (r.items.length ? '' : '<div class="hint glass">Tippe auf „Möbel“ und stell dein erstes Teil rein. Ziehen = verschieben, Finger auf leerer Fläche = Ansicht drehen. Tür oder Fenster antippen zum Bearbeiten.</div>') +
       `<div class="row"><button class="btn a" id="bAdd">${ICON.plus} Möbel</button><button class="btn p" id="bParty">${ICON.party} Party</button></div>`;
     $('bAdd').onclick = openCatalog; $('bParty').onclick = openParty;
     $('bottom').querySelectorAll('[data-v]').forEach(bt => bt.onclick = () => viewAction(bt.dataset.v));
   } else {
     const s = size(it), bad = conf.has(it.id), td = T[it.t], moved = it.own && (Math.hypot(it.x-it.ox, it.z-it.oz) > .04 || Math.abs((it.r||0)-(it.or||0)) > .01);
-    $('bottom').innerHTML = `<div class="panel glass"><div class="ph"><img src="${thumb(it.t, it.col)}" alt=""><div style="flex:1"><b>${esc(td.n)}${it.own ? ' · <span style="color:var(--acc2)">Meins</span>' : ''}</b><small>${Math.round(s[0]*100)} × ${Math.round(s[2]*100)} × ${Math.round(s[1]*100)} cm</small>
+    $('bottom').innerHTML = `<div class="panel glass"><div class="ph"><img src="${thumb(it.t, it.col)}" alt=""><div style="flex:1"><b>${esc(nm(it))}${it.own ? ' · <span style="color:var(--acc2)">Meins</span>' : ''}</b><small>${Math.round(s[0]*100)} × ${Math.round(s[2]*100)} × ${Math.round(s[1]*100)} cm</small>
       <span class="st ${bad ? 'bad' : 'ok'}">${bad ? '⚠ Kollidiert oder ragt raus' : '✓ Passt'}</span></div><button class="ib" id="bDesel" style="background:var(--card);width:36px;height:36px;border-radius:50%">✕</button></div>
       <div class="acts two"><button class="act" data-a="rl">${ICON.rl}Drehen</button><button class="act" data-a="rr">${ICON.rr}Drehen</button><button class="act" data-a="wall">${ICON.wall}An Wand</button><button class="act" data-a="cp">${ICON.cp}Kopie</button>
       <button class="act ${it.own ? 'on' : ''}" data-a="own">${ICON.own}Meins</button><button class="act" data-a="size">${ICON.size}Maße</button>${moved ? `<button class="act" data-a="reset">${ICON.back}Original</button>` : `<button class="act" data-a="walkto">${ICON.eye}Ansehen</button>`}<button class="act del" data-a="del">${ICON.del}Löschen</button></div>
@@ -755,7 +766,7 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 let catSel = 'Alle';
 function openCatalog() {
   const draw = body => {
-    const list = Object.keys(T).filter(k => catSel === 'Alle' || T[k].c === catSel);
+    const list = Object.keys(T).filter(k => k !== 'scan' && (catSel === 'Alle' || T[k].c === catSel));
     body.innerHTML = `<div class="cats">${CATS.map(c => `<button class="cat ${c === catSel ? 'on' : ''}" data-c="${c}">${c}</button>`).join('')}</div>
       <div class="grid">${list.map(k => { const s = T[k].s; return `<button class="it" data-t="${k}"><img src="${thumb(k)}" alt=""><b>${T[k].n}</b><small>${Math.round(s[0]*100)} × ${Math.round(s[2]*100)} × ${Math.round(s[1]*100)} cm</small></button>`; }).join('')}</div>`;
     body.querySelectorAll('.cat').forEach(b => b.onclick = () => { catSel = b.dataset.c; draw(body); });
@@ -784,7 +795,7 @@ function openStyle() {
     $('stPng').onclick = () => { closeSheet(); exportPlan(); }; $('stVid').onclick = () => { closeSheet(); recordTour(); }; $('stAR').onclick = () => { closeSheet(); startARView(); };
     $('stDoor').onclick = () => { addOpening('door'); closeSheet(); }; $('stWin').onclick = () => { addOpening('window'); closeSheet(); };
     let armed = false; $('stDel').onclick = e => { if (!armed) { armed = true; e.target.textContent = 'Wirklich löschen? Nochmal tippen'; return; }
-      rooms = rooms.filter(x => x.id !== curId); save(); closeSheet(); goHome(); };
+      idb.del('scan:' + curId).catch(() => {}); rooms = rooms.filter(x => x.id !== curId); save(); closeSheet(); goHome(); };
   });
 }
 
@@ -934,12 +945,14 @@ function viewAction(v) {
   if (v === 'before') { showBefore = !showBefore; hideOwn = false; sel = null; toast(showBefore ? 'So sah der Raum vorher aus' : 'Neue Planung'); }
   if (v === 'inv') return openInventory();
   if (v === 'ar') return startARView();
+  if (v === 'cut') { if (!scanCache[cur().id]) return toast('Scan wird noch geladen …'); cutMode = {pts:[]}; sel = null; topView = true; setCamera(); renderUI(); drawWiz(); return toast('Tippe 3 Punkte am Boden um das Möbel'); }
+  if (v === 'scanfix') { scanWiz = {step:'tilt', pts:[]}; sel = null; renderUI(); return; }
   syncScene(); renderUI();
 }
 function openInventory() {
   const r = cur(), list = r.items.filter(i => i.own);
   openSheet('Inventar · eigene Möbel', `<p class="small">Alles, was im Raum schon steht. Antippen zum Auswählen.</p>` + list.map(it => { const s = size(it), mv = Math.hypot(it.x-it.ox, it.z-it.oz) > .04 || Math.abs((it.r||0)-(it.or||0)) > .01;
-    return `<button class="inv" data-id="${it.id}"><img src="${thumb(it.t, it.col)}" alt=""><span><b>${esc(T[it.t].n)}</b><small>${Math.round(s[0]*100)} × ${Math.round(s[2]*100)} × ${Math.round(s[1]*100)} cm</small></span>${mv ? '<em>verschoben</em>' : ''}</button>`; }).join('') +
+    return `<button class="inv" data-id="${it.id}"><img src="${thumb(it.t, it.col)}" alt=""><span><b>${esc(nm(it))}</b><small>${Math.round(s[0]*100)} × ${Math.round(s[2]*100)} × ${Math.round(s[1]*100)} cm</small></span>${mv ? '<em>verschoben</em>' : ''}</button>`; }).join('') +
     `<div class="box" style="margin-top:14px"><b>${list.length} Möbel</b> · zusammen ${m2(list.filter(blocks).reduce((a, it) => { const f = foot(it); return a + f[0]*f[1]; }, 0))} Grundfläche</div>`, body => {
     body.querySelectorAll('.inv').forEach(b => b.onclick = () => { hideOwn = false; showBefore = false; closeSheet(); syncScene(); select(b.dataset.id); });
   });
@@ -948,7 +961,7 @@ function openSize() {
   const r = cur(), it = r.items.find(i => i.id === sel); if (!it) return;
   const s = size(it), cm = v => Math.round(v*100);
   const f = (k, label, v, min, max) => `<div class="field"><label>${label}<span><em id="z_${k}">${v} cm</em></span></label><input type="range" data-k="${k}" min="${min}" max="${max}" step="1" value="${v}"></div>`;
-  openSheet('Maße & Typ', `<div class="field"><label>Typ</label><select id="zType">${Object.keys(T).map(k => `<option value="${k}" ${k === it.t ? 'selected' : ''}>${T[k].n}</option>`).join('')}</select></div>
+  openSheet('Maße & Typ', `<div class="field"><label>Typ</label><select id="zType">${Object.keys(T).filter(k => k !== 'scan' || it.t === 'scan').map(k => `<option value="${k}" ${k === it.t ? 'selected' : ''}>${T[k].n}</option>`).join('')}</select></div>
     ${f('w', 'Breite', cm(s[0]), 20, 400)}${f('d', 'Tiefe', cm(s[2]), 20, 400)}${f('h', 'Höhe', cm(s[1]), 5, 300)}
     <button class="btn g" id="zReset" style="height:46px">Standardmaße</button>
     <p class="small">Miss dein echtes Möbel nach und stell die Werte hier ein – dann passt die Planung genau.</p>`, body => {
@@ -1219,7 +1232,7 @@ function exportPlan() {
     x.fillStyle = it.t === 'rug' ? 'rgba(167,144,122,.25)' : (it.own ? 'rgba(46,196,182,.22)' : 'rgba(255,107,74,.2)'); x.strokeStyle = it.own ? '#1f9488' : '#e0552f'; x.lineWidth = 3;
     if (['roundTable','highTable','cake','balloons','plant','lamp','speaker'].includes(it.t)) { x.beginPath(); x.ellipse(0, 0, sz[0]*s/2, sz[2]*s/2, 0, 0, Math.PI*2); x.fill(); x.stroke(); }
     else { x.fillRect(-sz[0]*s/2, -sz[2]*s/2, sz[0]*s, sz[2]*s); if (it.t !== 'rug') x.strokeRect(-sz[0]*s/2, -sz[2]*s/2, sz[0]*s, sz[2]*s); }
-    if (sz[0]*s > 70) { let a = -(it.r || 0); a = ((a % (2*Math.PI)) + 3*Math.PI) % (2*Math.PI) - Math.PI; x.rotate(-(it.r || 0) * 0 + (Math.abs(a) > Math.PI/2 ? Math.PI : 0)); x.fillStyle = '#0f1216'; x.font = '600 20px Manrope, system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(T[it.t].n, 0, 0); }
+    if (sz[0]*s > 70) { let a = -(it.r || 0); a = ((a % (2*Math.PI)) + 3*Math.PI) % (2*Math.PI) - Math.PI; x.rotate(-(it.r || 0) * 0 + (Math.abs(a) > Math.PI/2 ? Math.PI : 0)); x.fillStyle = '#0f1216'; x.font = '600 20px Manrope, system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(nm(it), 0, 0); }
     x.restore(); });
   x.textAlign = 'left'; x.font = '500 22px Manrope, system-ui, sans-serif'; x.fillStyle = '#1f9488'; x.fillText('■ eigene Möbel', 60, H - 50); x.fillStyle = '#e0552f'; x.fillText('■ neu geplant', 280, H - 50);
   x.fillStyle = '#9ca3af'; x.fillText('Raumwerk', W - 170, H - 50);
@@ -1251,6 +1264,201 @@ function recordTour() {
   syncScene();
   tour = {t0:performance.now(), dur:split ? 10000 : 8000, split, flipped:false, stop:() => { tour = null; rec.stop(); showBefore = false; controls.enabled = true; $('editor').classList.remove('walking'); $('walkUI').style.visibility = ''; setCamera(); syncScene(); renderUI(); }};
   rec.start(); toast(split ? 'Aufnahme: erst vorher, dann nachher …' : 'Aufnahme läuft …');
+}
+
+
+/* ================= Fotorealistischer Scan (Object Capture / Polycam) ================= */
+const idb = (() => { let dbp;
+  const open = () => dbp || (dbp = new Promise((ok, no) => { const q = indexedDB.open('raumwerk', 1); q.onupgradeneeded = () => q.result.createObjectStore('files'); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }));
+  const tx = (mode, fn) => open().then(db => new Promise((ok, no) => { const t = db.transaction('files', mode), st = t.objectStore('files'), q = fn(st); t.oncomplete = () => ok(q && q.result); t.onerror = () => no(t.error); }));
+  return {put:(k, v) => tx('readwrite', s => s.put(v, k)), get:k => tx('readonly', s => s.get(k)), del:k => tx('readwrite', s => s.delete(k))}; })();
+const scanCache = {};
+const L3 = 'https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/';
+async function parseScan(files) {
+  const by = ext => files.filter(f => f.name.toLowerCase().endsWith(ext));
+  let root;
+  const glb = by('.glb')[0] || by('.gltf')[0];
+  const urls = {}; files.forEach(f => urls[f.name.split('/').pop()] = URL.createObjectURL(f.blob || f));
+  const mgr = new THREE.LoadingManager(); mgr.setURLModifier(u => { const b = decodeURIComponent(u.split('/').pop().split('?')[0]); return urls[b] || u; });
+  if (glb) {
+    await loadScript(L3 + 'GLTFLoader.js');
+    const loader = new THREE.GLTFLoader(mgr), url = urls[glb.name.split('/').pop()];
+    root = await new Promise((ok, no) => loader.load(url, g => ok(g.scene), undefined, no));
+  } else {
+    const obj = by('.obj')[0]; if (!obj) throw new Error('Keine .obj oder .glb Datei gefunden');
+    await loadScript(L3 + 'OBJLoader.js'); await loadScript(L3 + 'MTLLoader.js');
+    const ol = new THREE.OBJLoader(mgr), mtl = by('.mtl')[0];
+    if (mtl) { const ml = new THREE.MTLLoader(mgr); const mats = ml.parse(await (mtl.blob || mtl).text(), ''); mats.preload(); ol.setMaterials(mats); }
+    root = ol.parse(await (obj.blob || obj).text());
+    await new Promise(ok => { if (mgr.itemsLoaded >= mgr.itemsTotal) ok(); else { mgr.onLoad = ok; setTimeout(ok, 8000); } });
+  }
+  // Echte Fotos zeigen: das Licht ist in der Textur schon "eingebacken"
+  root.traverse(o => { if (!o.isMesh) return; o.castShadow = o.receiveShadow = false;
+    const ms = (Array.isArray(o.material) ? o.material : [o.material]).map(m => { const map = m && m.map; if (map) map.encoding = THREE.sRGBEncoding;
+      return new THREE.MeshBasicMaterial({map:map || null, color:map ? 0xffffff : (m && m.color ? m.color : 0xcccccc), side:THREE.DoubleSide, vertexColors:!!(o.geometry.attributes.color)}); });
+    o.material = Array.isArray(o.material) ? ms : ms[0]; });
+  root.updateMatrixWorld(true);
+  const meshes = []; root.traverse(o => { if (o.isMesh) { const g = o.geometry; if (!g.index) { const n = g.attributes.position.count, idx = new (n > 65535 ? Uint32Array : Uint16Array)(n); for (let i = 0; i < n; i++) idx[i] = i; g.setIndex(new THREE.BufferAttribute(idx, 1)); }
+    meshes.push({geo:g, mat:o.material, local:o.matrixWorld.clone()}); } });
+  return {meshes, box:new THREE.Box3().setFromObject(root)};
+}
+async function ensureScan(r) {
+  try { const rec = await idb.get('scan:' + r.id); if (!rec) { toast('Scan-Dateien fehlen auf diesem Gerät'); return false; }
+    scanCache[r.id] = await parseScan(rec.files); return true; } catch (e) { toast('Scan konnte nicht geladen werden'); return false; }
+}
+function scanMatrix(sc) {
+  const m = new THREE.Matrix4(), t = new THREE.Matrix4();
+  m.makeRotationX((sc.tilt[0] || 0) * Math.PI/2); t.makeRotationZ((sc.tilt[1] || 0) * Math.PI/2); m.premultiply(t);
+  t.makeScale(sc.s, sc.s, sc.s); m.premultiply(t); t.makeRotationY(sc.ry || 0); m.premultiply(t); t.makeTranslation(sc.tx || 0, sc.ty || 0, sc.tz || 0); m.premultiply(t);
+  return m;
+}
+/* Dreiecke verteilen: Hintergrund vs. herausgelöste Möbel (Box in Raum-Koordinaten, Originalposition) */
+function splitScan(r) {
+  const cache = scanCache[r.id], X = scanMatrix(r.scan), boxes = r.items.filter(i => i.t === 'scan' && i.box);
+  const key = JSON.stringify([r.scan, boxes.map(b => [b.id, b.box])]); if (cache.splitKey === key) return cache.split;
+  const out = {bg:[], pieces:{}};
+  boxes.forEach(b => out.pieces[b.id] = []);
+  const inBox = (b, x, y, z) => { const dx = x - b.x, dz = z - b.z, c = Math.cos(b.r), s = Math.sin(b.r), lx = c*dx - s*dz, lz = s*dx + c*dz; return Math.abs(lx) < b.w/2 && Math.abs(lz) < b.d/2 && y > -.08 && y < b.h + .02; };
+  cache.meshes.forEach(m => {
+    const full = m.local.clone().premultiply(X), e = full.elements, pos = m.geo.attributes.position.array, idx = m.geo.index.array;
+    const groups = m.geo.groups.length ? m.geo.groups : [{start:0, count:idx.length, materialIndex:0}];
+    const lists = {bg:groups.map(() => [])}; boxes.forEach(b => lists[b.id] = groups.map(() => []));
+    groups.forEach((gr, gi) => { for (let i = gr.start; i < gr.start + gr.count; i += 3) {
+      const a = idx[i]*3, b2 = idx[i+1]*3, c2 = idx[i+2]*3;
+      const lx = (pos[a] + pos[b2] + pos[c2]) / 3, ly = (pos[a+1] + pos[b2+1] + pos[c2+1]) / 3, lz = (pos[a+2] + pos[b2+2] + pos[c2+2]) / 3;
+      const wx = e[0]*lx + e[4]*ly + e[8]*lz + e[12], wy = e[1]*lx + e[5]*ly + e[9]*lz + e[13], wz = e[2]*lx + e[6]*ly + e[10]*lz + e[14];
+      let tgt = 'bg'; for (const bx of boxes) if (inBox(bx.box, wx, wy, wz)) { tgt = bx.id; break; }
+      lists[tgt][gi].push(idx[i], idx[i+1], idx[i+2]); } });
+    const mk = gl2 => { const all = [], grs = []; gl2.forEach((l, gi) => { if (!l.length) return; grs.push({start:all.length, count:l.length, materialIndex:groups[gi].materialIndex || 0}); for (let k = 0; k < l.length; k++) all.push(l[k]); });
+      if (!all.length) return null; const g = new THREE.BufferGeometry(); for (const n in m.geo.attributes) g.setAttribute(n, m.geo.attributes[n]);
+      g.setIndex(all); if (Array.isArray(m.mat)) grs.forEach(q => g.addGroup(q.start, q.count, q.materialIndex)); return g; };
+    const bgG = mk(lists.bg); if (bgG) out.bg.push({geo:bgG, mat:m.mat, full});
+    boxes.forEach(b => { const pg = mk(lists[b.id]); if (pg) out.pieces[b.id].push({geo:pg, mat:m.mat, full}); });
+  });
+  cache.splitKey = key; cache.split = out; return out;
+}
+let scanBgKey = '';
+function syncScanBackground(r) {
+  if (!scanG) return; const cache = scanCache[r.id];
+  if (!r.scan || !cache) { if (scanG.children.length) { scanG.clear(); scanBgKey = ''; } return; }
+  const sp = splitScan(r), key = r.id + ':' + cache.splitKey + ':' + (showBefore ? 1 : 0); if (key === scanBgKey) return; scanBgKey = key;
+  scanG.clear();
+  sp.bg.forEach(p => { const o = new THREE.Mesh(p.geo, p.mat); o.matrixAutoUpdate = false; o.matrix.copy(p.full); scanG.add(o); });
+  if (showBefore) r.items.filter(i => i.t === 'scan').forEach(it => (sp.pieces[it.id] || []).forEach(p => { const o = new THREE.Mesh(p.geo, p.mat); o.matrixAutoUpdate = false; o.matrix.copy(p.full); scanG.add(o); }));
+}
+function scanPiece(r, it) {
+  const sp = splitScan(r), g = new THREE.Group(), b = it.box;
+  const inv = new THREE.Matrix4().makeRotationY(b.r).premultiply(new THREE.Matrix4().makeTranslation(b.x, 0, b.z)).invert();
+  (sp.pieces[it.id] || []).forEach(p => { const o = new THREE.Mesh(p.geo, p.mat); o.matrixAutoUpdate = false; o.matrix.copy(p.full).premultiply(inv); g.add(o); });
+  return g;
+}
+function pickScan(e) { setNDC(e); const h = ray.intersectObjects(scanG.children, true)[0]; return h ? h.point : null; }
+
+/* Import */
+$('importScan').onclick = () => $('scanFile').click();
+$('scanFile').onchange = async e => {
+  const files = [...e.target.files].map(f => ({name:f.name, type:f.type, blob:f})); e.target.value = '';
+  if (!files.length) return;
+  toast('Scan wird geladen …');
+  let data; try { data = await parseScan(files); } catch (err) { openSheet('Import fehlgeschlagen', `<p>${esc(err.message || err)}</p><p class="small">Wähle alle Dateien des Scans gleichzeitig aus: die .obj, die .mtl und die Bilder (Texturen) – oder eine einzelne .glb.</p>`); return; }
+  const bx = data.box, sz = bx.getSize(new THREE.Vector3()), c = bx.getCenter(new THREE.Vector3());
+  const r = rectRoom('Fotorealistischer Raum', Math.max(1, +sz.x.toFixed(2)), Math.max(1, +sz.z.toFixed(2)), Math.min(4, Math.max(2.1, sz.y)));
+  r.ops = []; r.scan = {s:1, ry:0, tilt:[0, 0], tx:-c.x, ty:-bx.min.y, tz:-c.z, ready:false};
+  try { await idb.put('scan:' + r.id, {files}); } catch (err) { toast('Speicher voll – Scan nur für diese Sitzung'); }
+  rooms.unshift(r); save(); scanCache[r.id] = data;
+  openRoom(r.id); scanWiz = {step:'tilt', pts:[]}; renderUI();
+};
+
+/* Assistent: Ausrichten -> Ecken -> Maßstab */
+function drawWiz() {
+  if (!wizG) return; wizG.clear(); const st = scanWiz || cutMode; if (!st) return;
+  st.pts.forEach(p => { const m = new THREE.Mesh(new THREE.SphereGeometry(.04, 16, 12), new THREE.MeshBasicMaterial({color:cutMode ? '#ffb627' : '#2ec4b6', depthTest:false})); m.renderOrder = 20; m.position.set(p[0], p[1], p[2]); wizG.add(m); });
+  if (st.pts.length > 1) { const v = st.pts.map(p => new THREE.Vector3(p[0], p[1] + .01, p[2])); if (scanWiz && st.pts.length > 2) v.push(v[0].clone());
+    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({color:cutMode ? '#ffb627' : '#2ec4b6', depthTest:false})); l.renderOrder = 19; wizG.add(l);
+    if (scanWiz) { const a = st.pts[0], b = st.pts[1], lb = label('Wand 1', '#0f1216', '#2ec4b6'); lb.position.set((a[0]+b[0])/2, a[1] + .3, (a[2]+b[2])/2); wizG.add(lb); } }
+}
+function scanTap(x, y, z) {
+  const st = scanWiz || cutMode; if (!st) return;
+  if (scanWiz && scanWiz.step !== 'corners') return;
+  st.pts.push([x, y, z]); buzz(12); drawWiz();
+  if (cutMode && cutMode.pts.length === 3) finishCut(); else renderUI();
+}
+function renderScanWizard(r) {
+  const w = scanWiz; let body = '';
+  if (w.step === 'tilt') body = `<b>1 · Ausrichten</b><small style="display:block;color:var(--mute)">Steht der Raum richtig herum, Boden unten? Sonst kippen.</small>
+    <div class="acts" style="grid-template-columns:repeat(4,minmax(0,1fr))"><button class="act" data-t="x-">↶ Vorne</button><button class="act" data-t="x+">↷ Hinten</button><button class="act" data-t="z-">↶ Links</button><button class="act" data-t="z+">↷ Rechts</button></div>
+    <button class="btn a" id="wzNext" style="margin-top:12px;height:50px;width:100%">Boden ist unten – weiter</button>`;
+  else if (w.step === 'corners') body = `<b>2 · Bodenecken antippen</b><small style="display:block;color:var(--mute)">Tippe im Scan die Ecken des Raums am Boden an, einmal rundherum. ${w.pts.length} gesetzt.</small>
+    <div class="row" style="margin-top:12px"><button class="btn g" id="wzUndo" style="height:48px">Zurück</button><button class="btn a" id="wzNext" style="height:48px;${w.pts.length < 3 ? 'opacity:.45' : ''}">Weiter</button></div>`;
+  else { const a = w.pts[0], b = w.pts[1], cur2 = Math.hypot(b[0]-a[0], b[2]-a[2]);
+    body = `<b>3 · Echte Maße</b><small style="display:block;color:var(--mute)">Wie lang ist Wand 1 (Ecke 1 → Ecke 2) in echt? Mit Zollstock messen.</small>
+    <div class="row" style="margin-top:10px;align-items:center"><input type="text" id="wzLen" inputmode="decimal" value="${Math.round(cur2*100)}" style="flex:1"><b style="padding:0 6px">cm</b></div>
+    <div class="row" style="margin-top:12px"><button class="btn g" id="wzBack" style="height:48px">Zurück</button><button class="btn a" id="wzNext" style="height:48px">Fertig</button></div>`; }
+  $('bottom').innerHTML = `<div class="panel glass">${body}<button class="btn g" id="wzX" style="height:40px;margin-top:10px;font-size:14px;width:100%">Abbrechen</button></div>`;
+  $('wzX').onclick = () => { scanWiz = null; topView = false; drawWiz(); setCamera(); renderUI(); };
+  $('bottom').querySelectorAll('[data-t]').forEach(b => b.onclick = () => { const k = b.dataset.t, i = k[0] === 'x' ? 0 : 1; mutate(r => { r.scan.tilt[i] = ((r.scan.tilt[i] || 0) + (k[1] === '+' ? 1 : -1) + 4) % 4; reFloor(r); }); setCamera(); });
+  if (w.step === 'tilt') $('wzNext').onclick = () => { w.step = 'corners'; w.pts = []; topView = true; setCamera(); renderUI(); toast('Ecken am Boden antippen'); };
+  if (w.step === 'corners') { $('wzUndo').onclick = () => { w.pts.pop(); drawWiz(); renderUI(); }; $('wzNext').onclick = () => { if (w.pts.length < 3) return toast('Mindestens 3 Ecken'); w.step = 'scale'; renderUI(); }; }
+  if (w.step === 'scale') { $('wzBack').onclick = () => { w.step = 'corners'; renderUI(); }; $('wzNext').onclick = () => finishWizard(parseFloat(String($('wzLen').value).replace(',', '.'))); }
+}
+function scanBounds(r) {
+  const X = scanMatrix(r.scan), b = new THREE.Box3();
+  scanCache[r.id].meshes.forEach(m => { const q = new THREE.Box3(); if (!m.geo.boundingBox) m.geo.computeBoundingBox(); q.copy(m.geo.boundingBox).applyMatrix4(m.local.clone().premultiply(X)); b.union(q); });
+  return b;
+}
+/* Modell nach dem Kippen wieder auf den Boden stellen und mittig ausrichten */
+function reFloor(r) {
+  if (!scanCache[r.id]) return; r.scan.tx = r.scan.ty = r.scan.tz = 0;
+  const b = scanBounds(r), c = b.getCenter(new THREE.Vector3()); r.scan.tx = -c.x; r.scan.ty = -b.min.y; r.scan.tz = -c.z;
+  const sz = b.getSize(new THREE.Vector3()), x = sz.x/2, z = sz.z/2; r.poly = [[-x,-z],[x,-z],[x,z],[-x,z]]; r.walls = loop(r.poly);
+}
+function finishWizard(realCm) {
+  const w = scanWiz, a = w.pts[0], b = w.pts[1], curLen = Math.hypot(b[0]-a[0], b[2]-a[2]);
+  if (!(realCm > 20) || curLen < .01) return toast('Bitte eine Länge in cm eingeben');
+  const f = realCm / 100 / curLen;
+  // gerade drehen: Wand 1 parallel zur x-Achse (Kollisionen & Maße rechnen mit geraden Rechtecken)
+  const phi = Math.atan2(b[2]-a[2], b[0]-a[0]), cph = Math.cos(phi), sph = Math.sin(phi);
+  const rot = p => [p[0]*cph + p[2]*sph, p[1], -p[0]*sph + p[2]*cph];
+  const pts = w.pts.map(p => rot([p[0]*f, p[1]*f, p[2]*f]));
+  const floorY = pts.reduce((s2, p) => s2 + p[1], 0) / pts.length, cx = pts.reduce((s2, p) => s2 + p[0], 0) / pts.length, cz = pts.reduce((s2, p) => s2 + p[2], 0) / pts.length;
+  mutate(r => {
+    const sc = r.scan, t2 = rot([sc.tx*f, sc.ty*f, sc.tz*f]); sc.s *= f; sc.ry = (sc.ry || 0) + phi; sc.tx = t2[0] - cx; sc.ty = t2[1] - floorY; sc.tz = t2[2] - cz; sc.ready = true;
+    r.items = r.items.filter(i => i.t !== 'scan');
+    r.poly = pts.map(p => [Math.round((p[0]-cx)*100)/100, Math.round((p[2]-cz)*100)/100]);
+    r.walls = loop(r.poly); r.ops = [];
+    r.h = Math.round(Math.min(4, Math.max(2.1, scanBounds(r).max.y)) * 100) / 100;
+  });
+  scanWiz = null; topView = false; drawWiz(); setCamera(); renderUI(); buzz([20, 40, 20]); toast(`Maßstab gesetzt · ${m2(area(cur()))}`);
+}
+
+/* Möbel aus dem Scan herauslösen: 3 Bodenpunkte -> Box, Höhe automatisch */
+function renderCutPanel(r) {
+  const n = cutMode.pts.length, step = ['vordere linke Ecke', 'vordere rechte Ecke', 'eine hintere Ecke'][n] || '';
+  $('bottom').innerHTML = `<div class="panel glass"><b>Möbel herauslösen</b><small style="display:block;color:var(--mute)">Am Boden um das Möbel tippen: ${step} (${n}/3). Die Höhe erkenne ich selbst.</small>
+    <div class="row" style="margin-top:12px"><button class="btn g" id="cuU" style="height:46px">Zurück</button><button class="btn g" id="cuX" style="height:46px">Abbrechen</button></div></div>`;
+  $('cuU').onclick = () => { cutMode.pts.pop(); drawWiz(); renderUI(); };
+  $('cuX').onclick = () => { cutMode = null; topView = false; setCamera(); drawWiz(); renderUI(); };
+}
+function finishCut() {
+  const r = cur(), [p1, p2, p3] = cutMode.pts, ux = p2[0]-p1[0], uz = p2[2]-p1[2], w = Math.hypot(ux, uz);
+  if (w < .1) { cutMode.pts = []; drawWiz(); renderUI(); return toast('Zu schmal – nochmal'); }
+  const u = [ux/w, uz/w], n = [-u[1], u[0]], d = (p3[0]-p1[0])*n[0] + (p3[2]-p1[2])*n[1], depth = Math.max(.1, Math.abs(d));
+  const mid = [(p1[0]+p2[0])/2 + n[0]*d/2, (p1[2]+p2[2])/2 + n[1]*d/2], rot = Math.atan2(-u[1], u[0]) + (d > 0 ? Math.PI : 0);
+  // Höhe: höchster Scan-Punkt innerhalb der Grundfläche (unterhalb der Decke)
+  const X = scanMatrix(r.scan), c = Math.cos(rot), s2 = Math.sin(rot); let top = .3;
+  scanCache[r.id].meshes.forEach(m => { const e = m.local.clone().premultiply(X).elements, pos = m.geo.attributes.position.array;
+    for (let i = 0; i < pos.length; i += 3) { const lx = pos[i], ly = pos[i+1], lz = pos[i+2], wx = e[0]*lx + e[4]*ly + e[8]*lz + e[12], wy = e[1]*lx + e[5]*ly + e[9]*lz + e[13], wz = e[2]*lx + e[6]*ly + e[10]*lz + e[14];
+      const dx = wx - mid[0], dz = wz - mid[1], qx = c*dx - s2*dz, qz = s2*dx + c*dz;
+      if (Math.abs(qx) < w/2 - .03 && Math.abs(qz) < depth/2 - .03 && wy < r.h - .25 && wy > top) top = wy; } });
+  const h = Math.round((top + .02) * 100) / 100, box = {x:mid[0], z:mid[1], r:rot, w, d:depth, h};
+  const it = own({id:uid(), t:'scan', x:mid[0], z:mid[1], r:rot, cs:[w, h, depth], box, label:'Gescanntes Möbel'});
+  cutMode = null; topView = false; setCamera(); drawWiz(); mutate(r => r.items.push(it)); select(it.id); buzz([15, 30, 15]);
+  openSheet('Was ist das?', `<p class="small">Gib dem Möbel einen Namen – Maße: ${Math.round(w*100)} × ${Math.round(depth*100)} × ${Math.round(h*100)} cm.</p>
+    <div class="pills" style="flex-wrap:wrap">${['Sofa','Sessel','Tisch','Stuhl','Bett','Schrank','Regal','Kommode','TV-Board','Pflanze','Lampe','Deko'].map(x => `<button class="pill" data-n="${x}">${x}</button>`).join('')}</div>
+    <div class="field" style="margin-top:12px"><input type="text" id="cuName" placeholder="Eigener Name" maxlength="30"></div><button class="btn a" id="cuOk" style="width:100%">Speichern</button>`, body => {
+    body.querySelectorAll('.pill').forEach(b => b.onclick = () => { $('cuName').value = b.dataset.n; body.querySelectorAll('.pill').forEach(x => x.classList.toggle('on', x === b)); });
+    $('cuOk').onclick = () => { const v = $('cuName').value.trim(); if (v) { const x = cur().items.find(i => i.id === it.id); if (x) { x.label = v; save(); renderUI(); } } closeSheet(); };
+  });
 }
 
 /* ================= Startseite ================= */
@@ -1470,7 +1678,7 @@ $('bUndo').onclick = undo;
 $('bView').onclick = () => { topView = !topView; setCamera(); buzz(8); };
 $('bStyle').onclick = openStyle;
 renderHome();
-window.__rw = {exportPlan:() => exportPlan(), setDay:h => { dayT = h; applyDaylight(); }, recordTour:() => recordTour(), roomFromScan:(a,b,c) => roomFromScan(a,b,c), rooms:() => rooms, openRoom, addItem, partyLayout, cur, select:id => select(id), selectOp:i => selectOp(i), enterWalk:t => enterWalk(t), viewAction:v => viewAction(v), mutate:f => mutate(f), walk:() => walk};
+window.__rw = {scanTap:(x,y,z) => scanTap(x,y,z), wiz:() => scanWiz, finishWizard:c => finishWizard(c), viewAct:v => viewAction(v), exportPlan:() => exportPlan(), setDay:h => { dayT = h; applyDaylight(); }, recordTour:() => recordTour(), roomFromScan:(a,b,c) => roomFromScan(a,b,c), rooms:() => rooms, openRoom, addItem, partyLayout, cur, select:id => select(id), selectOp:i => selectOp(i), enterWalk:t => enterWalk(t), viewAction:v => viewAction(v), mutate:f => mutate(f), walk:() => walk};
 }
 </script>
 </body>

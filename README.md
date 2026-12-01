@@ -13,4 +13,5 @@ Raum scannen oder anlegen, eigene Möbel erfassen und verschieben, im Rundgang e
 - **Türen & Fenster:** antippen, verschieben, Größe ändern
 - **Maßband & Laufweg-Check:** Abstände live, enge Durchgänge (< 60 cm) markiert
 - **Party-Planer:** Auto-Aufbau, Sitzplan mit Namen, Einkaufsliste, Zeitplan
+- **Fotorealistischer Scan:** OBJ (Apple Object Capture) oder GLB (Polycam) laden, Bodenecken antippen + eine Wandlänge → echte Maße; Möbel per 3 Taps herauslösen und verschieben
 - **Tageszeit-Licht**, **Grundriss als Bild**, **Rundflug-Video**
