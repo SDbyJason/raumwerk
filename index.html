@@ -141,6 +141,11 @@ input[type=text]:focus{border-color:var(--acc)}
 #scan .sTop b{display:block;font-size:16px}
 #scan .meas{position:absolute;left:50%;top:44%;transform:translate(-50%,-150%);padding:6px 12px;border-radius:12px;font-weight:800;font-size:18px;font-variant-numeric:tabular-nums}
 #scan .sBot{position:absolute;left:12px;right:12px;bottom:max(16px,env(safe-area-inset-bottom));display:flex;gap:10px;pointer-events:auto}
+#scan .chips{position:absolute;left:0;right:0;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 92px);display:none;gap:8px;overflow-x:auto;padding:0 12px;pointer-events:auto}
+#scan .chips.on{display:flex}
+#scan .chips button{flex:none;height:40px;padding:0 14px;border-radius:12px;font-weight:700;font-size:14px;color:#fff}
+#scan .chips button.on{background:var(--acc);border-color:transparent}
+#scan .chips button.ai{outline:2px solid var(--acc2)}
 #scan .shot{width:76px;height:76px;border-radius:50%;background:#fff;border:6px solid rgba(255,255,255,.35);background-clip:padding-box;flex:none;margin:0 auto}
 #scan .shot:disabled{opacity:.4}
 .big.c{background:linear-gradient(135deg,#2ec4b6,#2a8fd6)}
@@ -210,6 +215,7 @@ select option{background:#171b21}
 <div class="toast glass" id="toast"></div>
 <div id="scan"><div class="sTop glass"><b id="scT">Boden suchen …</b><span id="scS">Bewege das Handy langsam und richte es auf den Boden.</span></div>
 <div class="meas glass" id="scM" style="display:none"></div>
+<div class="chips" id="scC"></div>
 <div class="sBot"><button class="btn g" id="scX" style="flex:1">Abbrechen</button><button class="btn g" id="scU" style="flex:1">Zurück</button><button class="shot" id="scP" aria-label="Ecke setzen" disabled></button><button class="btn g" id="scD" style="flex:1" disabled>Fertig</button><button class="btn g" id="scH" style="flex:1">Höhe</button></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
@@ -244,7 +250,8 @@ const T = {
   highTable:{n:'Stehtisch',c:'Party',s:[.7,1.1,.7]},
   playTent:{n:'Spielzelt',c:'Kinder',s:[1.2,1.6,1.2],col:'#F2A7B5',z:1},
   toyBox:{n:'Spielzeugkiste',c:'Kinder',s:[.7,.6,.45]},
-  crib:{n:'Babybett',c:'Kinder',s:[.7,.95,1.3],col:'#F4F1EA',z:1}
+  crib:{n:'Babybett',c:'Kinder',s:[.7,.95,1.3],col:'#F4F1EA',z:1},
+  box:{n:'Sonstiges Möbel',c:'Deko',s:[.6,.8,.6],col:'#9AA3B5',z:1}
 };
 const CATS = ['Alle','Wohnen','Essen','Schlafen','Arbeiten','Deko','Party','Kinder'];
 const PALETTE = ['#5B6B7A','#2B2D33','#D9D3C7','#B5835A','#7C8F6A','#9C4F4F','#3E5C8A','#E3B448','#F2A7B5','#F4F1EA'];
@@ -409,6 +416,7 @@ const BUILD = {
       for (let i = 0; i < 12; i++) C(g, .008,.6, s*.34,.62,-.55+i*.1, w); B(g, .66,.65,.03, 0,.6,s*.63, w); }
     S(g, .07, .1,.48,-.35, M('#B5835A',1)); S(g, .05, .1,.6,-.35, M('#B5835A',1)); }
 };
+BUILD.box = (g, c) => { B(g, .6,.8,.6, 0,.4,0, M(c,.6)); B(g, .56,.02,.01, 0,.55,.301, M(dark(c,.7))); };
 function model(t, col) { const g = new THREE.Group(); BUILD[t](g, col || T[t].col || '#8B6F52'); return g; }
 
 /* ================= Szene ================= */
@@ -1109,13 +1117,25 @@ async function arSupported() { try { return !!(navigator.xr && await navigator.x
 arSupported().then(ok => { if (!ok) $('scanSub').textContent = window.self !== window.top
   ? 'Im Claude-Vorschaufenster gesperrt – auf eigener Website öffnen'
   : 'Braucht Android mit Chrome & ARCore (iPhone: native App)'; });
+const loadScript = src => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const e = document.createElement('script'); e.src = src; e.onload = ok; e.onerror = no; document.head.appendChild(e); });
+let aiModel = null, aiLoading = null;
+function loadAI() {
+  if (aiModel || aiLoading) return aiLoading;
+  aiLoading = loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js')
+    .then(() => loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js'))
+    .then(() => cocoSsd.load({base:'lite_mobilenet_v2'})).then(m => (aiModel = m)).catch(() => (aiLoading = null));
+  return aiLoading;
+}
+const AI_MAP = {couch:'sofa', chair:'chair', bed:'bed', 'dining table':'diningTable', tv:'tvBoard', 'potted plant':'plant', refrigerator:'box', oven:'box', microwave:'box', toilet:'box', sink:'box', bench:'sofa'};
+const SCAN_TYPES = ['sofa','armchair','diningTable','coffeeTable','chair','bed','wardrobe','shelf','tvBoard','desk','nightstand','plant','crib','box'];
 async function startScan() {
   if (!(await arSupported())) {
     openSheet('Scannen nicht verfügbar', `<p>Der AR-Scan braucht <b>Chrome auf Android</b> mit ARCore (fast alle Samsung-Handys) und muss von einer <b>eigenen Website mit https</b> geöffnet werden.</p>
-      <p class="small">${window.self !== window.top ? 'Diese Seite läuft gerade in einem eingebetteten Fenster, dort ist die Kamera gesperrt.' : 'Dieser Browser unterstützt WebXR nicht. Auf dem iPhone übernimmt das die native Raumwerk-App mit LiDAR.'}</p>
+      <p class="small">${window.self !== window.top ? 'Diese Seite läuft gerade in einem eingebetteten Fenster, dort ist die Kamera gesperrt. Öffne sdbyjason.github.io/raumwerk in Chrome.' : 'Dieser Browser unterstützt WebXR nicht. Auf dem iPhone übernimmt das die native Raumwerk-App mit LiDAR.'}</p>
       <button class="btn a" id="goManual" style="width:100%">Stattdessen Maße eingeben</button>`, () => { $('goManual').onclick = () => { closeSheet(); setTimeout(openNewRoom, 350); }; });
     return;
   }
+  loadAI();
   const ov = $('scan');
   const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%';
   const rr = new THREE.WebGLRenderer({canvas:c, antialias:true, alpha:true}); rr.setPixelRatio(devicePixelRatio); rr.setSize(innerWidth, innerHeight); rr.xr.enabled = true;
@@ -1124,52 +1144,124 @@ async function startScan() {
   const ret = new THREE.Mesh(new THREE.RingGeometry(.07, .095, 40).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({color:'#ff6b4a'}));
   ret.add(new THREE.Mesh(new THREE.CircleGeometry(.012, 20).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({color:'#fff'})));
   ret.matrixAutoUpdate = false; ret.visible = false; sc.add(ret);
-  const lineMat = new THREE.LineBasicMaterial({color:'#2ec4b6'}), pts = [], marks = [];
-  const line = new THREE.Line(new THREE.BufferGeometry(), lineMat); sc.add(line);
+  const pts = [], marks = [], fpts = [], fmarks = [], furn = [];
+  const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color:'#2ec4b6'})); sc.add(line);
   const live = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({color:'#ffffff', dashSize:.05, gapSize:.03})); sc.add(live);
+  const fline = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color:'#ffb627'})); sc.add(fline);
   let session;
-  try { session = await navigator.xr.requestSession('immersive-ar', {requiredFeatures:['hit-test'], optionalFeatures:['dom-overlay', 'local-floor'], domOverlay:{root:ov}}); }
+  try { session = await navigator.xr.requestSession('immersive-ar', {requiredFeatures:['hit-test'], optionalFeatures:['dom-overlay', 'camera-access'], domOverlay:{root:ov}}); }
   catch (e) { toast('AR konnte nicht gestartet werden'); return; }
   ov.classList.add('on'); document.body.appendChild(c);
   rr.xr.setReferenceSpaceType('local'); await rr.xr.setSession(session);
   const viewer = await session.requestReferenceSpace('viewer');
   const hts = await session.requestHitTestSource({space:viewer});
-  scanState = {session, pts, h:2.5};
+  const gl = rr.getContext(); let glb = null;
+  try { if (window.XRWebGLBinding) glb = new XRWebGLBinding(session, gl); } catch (e) { glb = null; }
+  const st = {mode:'room', h:2.5, type:null, ai:null, color:null, busy:false, lastGrab:0, done:null};
+  scanState = st;
   const hitPos = new THREE.Vector3();
-  const redraw = () => {
-    const v = pts.length > 2 ? [...pts, pts[0]] : pts; line.geometry.setFromPoints(v.length ? v : [new THREE.Vector3()]); line.visible = pts.length > 1;
-    $('scP').disabled = !ret.visible; $('scD').disabled = pts.length < 3; $('scU').disabled = !pts.length;
-    $('scT').textContent = pts.length < 3 ? `Ecke ${pts.length + 1} antippen` : `${pts.length} Ecken · ${m2(polyArea(pts))}`;
-    $('scS').textContent = !ret.visible ? 'Richte die Kamera auf den Boden, bis der Ring erscheint.' : pts.length < 3 ? 'Ring genau in eine Bodenecke setzen, dann den weißen Knopf drücken.' : 'Nächste Ecke setzen oder „Fertig“, wenn du einmal rum bist.';
-  };
   const polyArea = p => { let s = 0; p.forEach((a, i) => { const b = p[(i+1)%p.length]; s += a.x*b.z - b.x*a.z; }); return Math.abs(s)/2; };
-  $('scP').onclick = () => { if (!ret.visible) return; const p = hitPos.clone(); pts.push(p);
-    const mk = new THREE.Mesh(new THREE.SphereGeometry(.025, 16, 12), new THREE.MeshBasicMaterial({color:'#2ec4b6'})); mk.position.copy(p); sc.add(mk); marks.push(mk); buzz(15); redraw(); };
-  $('scU').onclick = () => { pts.pop(); const m = marks.pop(); m && sc.remove(m); redraw(); };
-  $('scH').onclick = () => { scanState.h = scanState.h >= 3.2 ? 2.2 : Math.round((scanState.h + .1)*10)/10; toast('Deckenhöhe ' + mtr(scanState.h)); };
+  const curType = () => st.type || (st.ai && st.ai.t) || 'sofa';
+  const drawChips = () => {
+    $('scC').classList.toggle('on', st.mode === 'furn');
+    $('scC').innerHTML = SCAN_TYPES.map(t => `<button class="glass ${t === curType() ? 'on' : ''} ${st.ai && st.ai.t === t ? 'ai' : ''}" data-t="${t}">${st.ai && st.ai.t === t ? 'KI: ' : ''}${T[t].n}</button>`).join('');
+    $('scC').querySelectorAll('button').forEach(b => b.onclick = () => { st.type = b.dataset.t; drawChips(); buzz(8); });
+  };
+  const redraw = () => {
+    const room = st.mode === 'room';
+    const v = pts.length > 2 ? [...pts, pts[0]] : pts; line.geometry.setFromPoints(v.length ? v : [new THREE.Vector3()]); line.visible = pts.length > 1;
+    fline.geometry.setFromPoints(fpts.length ? fpts : [new THREE.Vector3()]); fline.visible = fpts.length > 1;
+    $('scP').disabled = !ret.visible; $('scD').disabled = room ? pts.length < 3 : fpts.length > 0; $('scU').disabled = room ? !pts.length : !(fpts.length || furn.length);
+    $('scD').textContent = room ? 'Weiter' : 'Fertig';
+    if (room) {
+      $('scT').textContent = pts.length < 3 ? `Raum: Ecke ${pts.length + 1} antippen` : `${pts.length} Ecken · ${m2(polyArea(pts))}`;
+      $('scS').textContent = !ret.visible ? 'Richte die Kamera auf den Boden, bis der Ring erscheint.' : pts.length < 3 ? 'Ring genau in eine Bodenecke setzen, dann den weißen Knopf drücken.' : 'Nächste Ecke oder „Weiter“ zu den Möbeln.';
+    } else {
+      const step = ['vordere linke Ecke', 'vordere rechte Ecke', 'eine hintere Ecke'][fpts.length];
+      $('scT').textContent = `${T[curType()].n}: ${step}` + (furn.length ? ` · ${furn.length} erfasst` : '');
+      $('scS').textContent = st.ai ? `KI erkennt: ${T[st.ai.t].n} (${Math.round(st.ai.s*100)} %). Falsch? Typ unten wählen.` : (aiModel ? 'Kamera auf ein Möbel richten – die KI schlägt den Typ vor.' : 'Typ unten wählen, dann 3 Punkte am Boden antippen. „Fertig“ wenn alle Möbel drin sind.');
+    }
+  };
+  const addMark = (p, col, arr) => { const mk = new THREE.Mesh(new THREE.SphereGeometry(.025, 16, 12), new THREE.MeshBasicMaterial({color:col})); mk.position.copy(p); sc.add(mk); arr.push(mk); };
+  const makeFurniture = () => {
+    const [p1, p2, p3] = fpts, ux = p2.x - p1.x, uz = p2.z - p1.z, w = Math.hypot(ux, uz);
+    if (w < .15) { toast('Zu schmal – nochmal'); return; }
+    const u = [ux/w, uz/w], n = [-u[1], u[0]], d = (p3.x - p1.x)*n[0] + (p3.z - p1.z)*n[1], depth = Math.max(.2, Math.abs(d));
+    const t = curType(), h = T[t].s[1], mid = [(p1.x + p2.x)/2 + n[0]*d/2, (p1.z + p2.z)/2 + n[1]*d/2];
+    const rot = Math.atan2(-u[1], u[0]) + (d > 0 ? Math.PI : 0);
+    const it = {t, x:mid[0], z:mid[1], r:rot, cs:[w, h, depth]}; if (T[t].z && st.color) it.col = st.color;
+    furn.push(it);
+    const ed = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, depth)), new THREE.LineBasicMaterial({color:'#ffb627'}));
+    ed.position.set(mid[0], p1.y + h/2, mid[1]); ed.rotation.y = rot; sc.add(ed); it._ed = ed;
+    fpts.length = 0; fmarks.forEach(m => sc.remove(m)); fmarks.length = 0; st.type = null; buzz([15, 30, 15]); toast(`${T[t].n} erfasst: ${Math.round(w*100)} × ${Math.round(depth*100)} cm`); drawChips();
+  };
+  $('scP').onclick = () => { if (!ret.visible) return; const p = hitPos.clone();
+    if (st.mode === 'room') { pts.push(p); addMark(p, '#2ec4b6', marks); }
+    else { fpts.push(p); addMark(p, '#ffb627', fmarks); if (fpts.length === 3) makeFurniture(); }
+    buzz(15); redraw(); };
+  $('scU').onclick = () => {
+    if (st.mode === 'room') { pts.pop(); const m = marks.pop(); m && sc.remove(m); }
+    else if (fpts.length) { fpts.pop(); const m = fmarks.pop(); m && sc.remove(m); }
+    else { const f = furn.pop(); f && sc.remove(f._ed); }
+    redraw(); };
+  $('scH').onclick = () => { st.h = st.h >= 3.2 ? 2.2 : Math.round((st.h + .1)*10)/10; toast('Deckenhöhe ' + mtr(st.h)); };
   const end = () => { try { hts.cancel(); } catch (e) {} session.end().catch(() => {}); };
-  $('scX').onclick = () => { pts.length = 0; end(); };
-  $('scD').onclick = () => { scanState.done = pts.map(p => [p.x, p.z]); end(); };
+  $('scX').onclick = () => { st.done = null; end(); };
+  $('scD').onclick = () => {
+    if (st.mode === 'room') { st.mode = 'furn'; drawChips(); redraw(); toast('Jetzt deine Möbel erfassen'); return; }
+    st.done = {poly:pts.map(p => [p.x, p.z]), furn:furn.map(f => { const {_ed, ...rest} = f; return rest; })}; end(); };
   session.addEventListener('end', () => {
-    rr.setAnimationLoop(null); rr.dispose(); c.remove(); ov.classList.remove('on'); $('scM').style.display = 'none';
-    const done = scanState && scanState.done, h = scanState ? scanState.h : 2.5; scanState = null;
-    if (done && done.length >= 3) { const r = roomFromScan(done, h); rooms.unshift(r); save(); openRoom(r.id); toast('📐 Raum gescannt: ' + m2(area(r))); }
+    rr.setAnimationLoop(null); rr.dispose(); c.remove(); ov.classList.remove('on'); $('scM').style.display = 'none'; $('scC').classList.remove('on');
+    const done = st.done; scanState = null;
+    if (done && done.poly.length >= 3) { const r = roomFromScan(done.poly, st.h, done.furn); rooms.unshift(r); save(); openRoom(r.id);
+      toast(`📐 ${m2(area(r))} gescannt` + (done.furn.length ? ` · ${done.furn.length} Möbel` : '')); }
   });
+  // Kamerabild holen: KI-Erkennung + Farbe (nur wo Chrome "camera-access" erlaubt)
+  const grab = (frame, ref) => {
+    if (!glb || st.mode !== 'furn' || st.busy || performance.now() - st.lastGrab < 1200) return;
+    const pose = frame.getViewerPose(ref); const view = pose && pose.views[0]; if (!view || !view.camera) return;
+    st.lastGrab = performance.now();
+    try {
+      const tex = glb.getCameraImage(view.camera), W = view.camera.width, H = view.camera.height; if (!tex) return;
+      const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const buf = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); rr.resetState();
+      // Farbe: Mitte des Bildes mitteln
+      let rs = 0, gs = 0, bs = 0, n = 0;
+      for (let y = Math.floor(H*.4); y < H*.6; y += 4) for (let x = Math.floor(W*.4); x < W*.6; x += 4) { const i = (y*W + x)*4; rs += buf[i]; gs += buf[i+1]; bs += buf[i+2]; n++; }
+      if (n) st.color = '#' + [rs, gs, bs].map(v => Math.round(v/n).toString(16).padStart(2, '0')).join('');
+      if (!aiModel) return;
+      const cw = 320, ch = Math.round(H / W * 320), cvs = document.createElement('canvas'); cvs.width = W; cvs.height = H;
+      const img = new ImageData(new Uint8ClampedArray(buf.buffer), W, H), cx = cvs.getContext('2d'); cx.putImageData(img, 0, 0);
+      const small = document.createElement('canvas'); small.width = cw; small.height = ch; const sx = small.getContext('2d');
+      sx.translate(0, ch); sx.scale(1, -1); sx.drawImage(cvs, 0, 0, cw, ch);
+      st.busy = true;
+      aiModel.detect(small, 6, .45).then(res => {
+        st.busy = false; const hitsF = res.filter(d => AI_MAP[d.class]); if (!hitsF.length) { st.ai = null; return; }
+        const inC = hitsF.filter(d => d.bbox[0] < cw/2 && d.bbox[0] + d.bbox[2] > cw/2 && d.bbox[1] < ch/2 && d.bbox[1] + d.bbox[3] > ch/2);
+        const best = (inC.length ? inC : hitsF).sort((a, b) => b.score - a.score)[0];
+        const nt = AI_MAP[best.class]; if (!st.ai || st.ai.t !== nt) { st.ai = {t:nt, s:best.score}; drawChips(); buzz(10); } else st.ai.s = best.score;
+      }).catch(() => { st.busy = false; });
+    } catch (e) { glb = null; }
+  };
   rr.setAnimationLoop((t, frame) => {
     if (frame) { const ref = rr.xr.getReferenceSpace(), res = frame.getHitTestResults(hts);
+      grab(frame, ref);
       if (res.length) { const pose = res[0].getPose(ref); ret.visible = true; ret.matrix.fromArray(pose.transform.matrix); hitPos.setFromMatrixPosition(ret.matrix);
-        if (pts.length) { const a = pts[pts.length-1]; live.geometry.setFromPoints([a, hitPos]); live.computeLineDistances(); live.visible = true;
+        const arr = st.mode === 'room' ? pts : fpts;
+        if (arr.length) { const a = arr[arr.length-1]; live.geometry.setFromPoints([a, hitPos]); live.computeLineDistances(); live.visible = true;
           const d = Math.hypot(hitPos.x-a.x, hitPos.z-a.z); $('scM').style.display = 'block'; $('scM').textContent = mtr(d); }
         else { live.visible = false; $('scM').style.display = 'none'; }
-        if (pts.length > 2 && Math.hypot(hitPos.x-pts[0].x, hitPos.z-pts[0].z) < .15) ret.material.color.set('#4fd18b'); else ret.material.color.set('#ff6b4a');
+        if (st.mode === 'room' && pts.length > 2 && Math.hypot(hitPos.x-pts[0].x, hitPos.z-pts[0].z) < .15) ret.material.color.set('#4fd18b');
+        else ret.material.color.set(st.mode === 'room' ? '#ff6b4a' : '#ffb627');
       } else { ret.visible = false; live.visible = false; }
       if ((t|0) % 10 === 0) redraw(); }
     rr.render(sc, cm);
   });
-  redraw();
+  drawChips(); redraw();
 }
 /* Gescannte Ecken -> Raum (zentriert, Tür & Fenster an die längsten Wände) */
-function roomFromScan(p, h) {
+function roomFromScan(p, h, furn = []) {
   let sx = 0, sz = 0; p.forEach(q => { sx += q[0]; sz += q[1]; }); sx /= p.length; sz /= p.length;
   const poly = p.map(q => [Math.round((q[0]-sx)*100)/100, Math.round((q[1]-sz)*100)/100]);
   const walls = loop(poly), lens = walls.map(w => Math.hypot(w[2]-w[0], w[3]-w[1]));
@@ -1177,6 +1269,7 @@ function roomFromScan(p, h) {
   const r = {id:uid(), name:'Gescannter Raum', h, poly, walls, items:[], wall:'#E9E4DC', floor:'oak', at:Date.now(), scanned:1, ops:[]};
   if (lens[order[0]] > 1.4) r.ops.push({k:'window', w:order[0], o:lens[order[0]]/2, wd:Math.min(1.6, lens[order[0]]*.45), ht:1.3, sill:.9});
   const dw = order[1] ?? order[0]; if (lens[dw] > 1.2) r.ops.push({k:'door', w:dw, o:Math.min(lens[dw]-.6, .8), wd:.9, ht:2.05, sill:0});
+  r.items = furn.map(f => own({id:uid(), t:f.t, x:Math.round((f.x-sx)*100)/100, z:Math.round((f.z-sz)*100)/100, r:f.r, cs:f.cs.map(v => Math.round(v*100)/100), col:f.col}));
   return r;
 }
 $('scanRoom').onclick = startScan;
@@ -1187,7 +1280,7 @@ $('bUndo').onclick = undo;
 $('bView').onclick = () => { topView = !topView; setCamera(); buzz(8); };
 $('bStyle').onclick = openStyle;
 renderHome();
-window.__rw = {rooms:() => rooms, openRoom, addItem, partyLayout, cur, select:id => select(id), selectOp:i => selectOp(i), enterWalk:t => enterWalk(t), viewAction:v => viewAction(v), mutate:f => mutate(f), walk:() => walk};
+window.__rw = {roomFromScan:(a,b,c) => roomFromScan(a,b,c), rooms:() => rooms, openRoom, addItem, partyLayout, cur, select:id => select(id), selectOp:i => selectOp(i), enterWalk:t => enterWalk(t), viewAction:v => viewAction(v), mutate:f => mutate(f), walk:() => walk};
 }
 </script>
 </body>
